@@ -1,5 +1,6 @@
 """Exercise setup, lifecycle and the blueprint in HA, not fake HA classes."""
 
+import asyncio
 from datetime import timedelta
 from importlib.util import find_spec
 from pathlib import Path
@@ -92,6 +93,13 @@ async def tick(hass, freezer, seconds):
     await hass.async_block_till_done()
 
 
+def start_timer(hass):
+    return hass.async_create_background_task(
+        hass.services.async_call("script", "panel_timer", {}, blocking=True),
+        "test panel timer",
+    )
+
+
 async def test_user_setup_connection_error_and_duplicate(hass, device_boundary):
     device, _, _ = device_boundary
     result = await hass.config_entries.flow.async_init(
@@ -164,11 +172,12 @@ async def test_blueprint_renamed_order_alert_and_shutdown(hass, freezer, device_
     registry.async_update_entity(panel_entity(hass, 2), new_entity_id="light.accent")
     await hass.async_block_till_done()
     await setup_timer(hass)
-    await hass.services.async_call("script", "panel_timer", {}, blocking=False)
+    timer = start_timer(hass)
     await hass.async_block_till_done()
     await tick(hass, freezer, 61)
     for _ in range(5):
         await tick(hass, freezer, 1)
+    await timer
     assert [call.args[0] for call in device_boundary[2].await_args_list] == [1, 2]
     assert hass.states.get("light.zebra").state == STATE_OFF
     assert hass.states.get("light.accent").state == STATE_OFF
@@ -178,13 +187,15 @@ async def test_blueprint_renamed_order_alert_and_shutdown(hass, freezer, device_
 async def test_blueprint_restart_stop_and_service_error(hass, freezer, device_boundary):
     await setup_entry(hass)
     await setup_timer(hass)
+    runs = []
     for _ in range(2):
-        await hass.services.async_call("script", "panel_timer", {}, blocking=False)
+        runs.append(start_timer(hass))
         await hass.async_block_till_done()
     assert hass.states.get("script.panel_timer").state == "on"
     await hass.services.async_call(
         "script", "turn_off", {"entity_id": "script.panel_timer"}, blocking=True
     )
+    await asyncio.gather(*runs)
     calls = device_boundary[1].await_count
     await tick(hass, freezer, 120)
     assert device_boundary[1].await_count == calls
