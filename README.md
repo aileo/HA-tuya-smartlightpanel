@@ -1,17 +1,17 @@
 # Tuya Panel Lights for Home Assistant
 
-## 1.0.0-rc1 preview
+## 1.0.0-rc2 preview
 
 This is an **opt-in prerelease**, not the stable 1.0.0 release. In Marketplace,
 enable the repository's **Pre-release** entity/switch to receive release
 candidates. In HACS, enable beta/prerelease versions when selecting a version.
-Install **v1.0.0-rc1**, restart Home Assistant, then import the matching blueprint.
+Install **v1.0.0-rc2**, restart Home Assistant, then import the matching blueprint.
 Existing device and entity identities are preserved on upgrade. Back up your
 configuration before trying a prerelease.
 
 The default branch may not contain the RC yet. Use the
-[tagged source and documentation](https://github.com/aileo/HA-tuya-smartlightpanel/tree/v1.0.0-rc1)
-and [release notes](https://github.com/aileo/HA-tuya-smartlightpanel/releases/tag/v1.0.0-rc1).
+[tagged source and documentation](https://github.com/aileo/HA-tuya-smartlightpanel/tree/v1.0.0-rc2)
+and [release notes](https://github.com/aileo/HA-tuya-smartlightpanel/releases/tag/v1.0.0-rc2).
 Release-candidate installation and the new timer ending still need physical
 acceptance on your device; CI does not verify hardware behavior.
 
@@ -155,14 +155,20 @@ a successful change reloads the same entry without replacing its entities.
 
 ## Sequential timer script blueprint
 
-[![Import timer blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Faileo%2FHA-tuya-smartlightpanel%2Fblob%2Fv1.0.0-rc1%2Fblueprints%2Fscript%2Ftuya_panel_lights%2Fpanel_timer.yaml)
+[![Import timer blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Faileo%2FHA-tuya-smartlightpanel%2Fblob%2Fv1.0.0-rc2%2Fblueprints%2Fscript%2Ftuya_panel_lights%2Fpanel_timer.yaml)
 
 The [panel timer blueprint](blueprints/script/tuya_panel_lights/panel_timer.yaml)
 provides a reusable script: all panels start green, each progresses from green
-to red, all panels pulse red at the end, and then panels switch off one by one.
+to red, and then each panel blinks fully off/red/off in numeric-order sweeps,
+followed by a final sequential shutdown pass.
 It requires **Tuya Panel Lights v1.0.0-rc1 or newer** and Home Assistant 2024.4 or
 newer. Power on the whole device using its global control before starting.
 The script switches off individual panels, not the device's global power.
+
+**Upgrading from rc1:** replace or re-import the timer blueprint using the import
+button above or the rc2 URL below. An existing rc1 blueprint keeps its old dim/bright
+alert until updated; installing rc2 alone does not change it. Replacing an
+imported blueprint affects all scripts based on it. The rc1 tag is unchanged.
 
 ### Install and create a timer
 
@@ -173,7 +179,7 @@ does not install the example automatically.
    instance, preview and confirm the import.
 2. Alternatively, open **Settings > Automations & scenes > Blueprints > Import
    Blueprint** and paste
-   `https://github.com/aileo/HA-tuya-smartlightpanel/blob/v1.0.0-rc1/blueprints/script/tuya_panel_lights/panel_timer.yaml`.
+   `https://github.com/aileo/HA-tuya-smartlightpanel/blob/v1.0.0-rc2/blueprints/script/tuya_panel_lights/panel_timer.yaml`.
 3. Alternatively, copy that file into
    `<config>/blueprints/script/tuya_panel_lights/panel_timer.yaml`, then reload
    scripts. If it does not appear in the blueprint list, restart Home Assistant.
@@ -185,14 +191,24 @@ does not install the example automatically.
 | Setting | Default | Range |
 | --- | --- | --- |
 | Countdown duration | 30 minutes | 1-180 minutes |
-| Red flash count | 5 | 1-20 |
+| Red blink sweeps | 5 | 1-20 |
 | Alert phase duration | 2 seconds | 1-10 seconds |
 
-Each flash is dim red (brightness 25), then bright red (255), holding each
-phase for the configured interval. The same interval separates sequential off
-commands. The countdown excludes the initial green setup, end alert and
-shutdown. Commands are serialized and rate-limited, so physical flashes may
-be staggered and service execution adds to the phase hold times.
+Each sweep visits every panel once in numeric order. The current panel switches
+fully off, holds for the configured interval, turns bright red (255), holds
+again, then switches off before the next panel is visited. Other panels remain
+red until their first blink; later sweeps blink against an off background.
+There is no extra hold after that final off command.
+
+After all sweeps, the final shutdown pass sends an off command to every panel
+again in numeric order, with the same interval between commands. This pass is
+retained even though the panels already ended their blinks off. Timing defaults
+and ranges are unchanged. Each sweep has two holds per panel, so total alert
+duration scales with the panel count as well as the sweep count.
+
+The countdown excludes the initial green setup, end alert and shutdown.
+Commands are intentionally sequential and rate-limited, not simultaneous;
+service execution adds to the configured phase hold times.
 
 Panels are ordered by the integration's stable `panel_index` attribute:
 1, 2, ..., 10, 11, 12, rather than alphabetically. Renaming entity IDs or display

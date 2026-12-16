@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.0.0-rc2
+
+An opt-in release candidate; not the final stable 1.0.0 release.
+
+### Changed
+
+- Replace the timer's all-panel dim/bright alert with full off/red/off blinks,
+  one panel at a time in numeric-order sweeps. The flash count now counts whole
+  sweeps, with one blink per panel in each sweep.
+- Keep the 2-second phase default, 1-10-second range and final sequential
+  shutdown pass. Other panels stay red until their first blink.
+
+### Upgrade
+
+- Enable prereleases in Marketplace/HACS, select `v1.0.0-rc2` and restart Home
+  Assistant. Existing device and entity identities are unchanged.
+- Re-import the [rc2 timer blueprint](https://github.com/aileo/HA-tuya-smartlightpanel/blob/v1.0.0-rc2/blueprints/script/tuya_panel_lights/panel_timer.yaml)
+  separately, or use the import button in the
+  [rc2 README](https://github.com/aileo/HA-tuya-smartlightpanel/tree/v1.0.0-rc2#sequential-timer-script-blueprint).
+  Installing the integration does not update an imported blueprint; an old
+  copy keeps the rc1 dim/bright alert until replaced.
+- The new blueprint still works with integration rc1 or newer. No protocol,
+  coordinator or countdown behavior changes are included.
+
+### Known limitations and RC acceptance
+
+- Each sweep has two holds per panel, plus serialized command time. Alert
+  duration therefore grows with panel and sweep counts; flashes are deliberately
+  sequential, not simultaneous.
+- The new blink's physical appearance and Marketplace installation still need
+  acceptance on the device. Automated Home Assistant checks do not replace
+  hardware testing.
+
 ## 1.0.0-rc1
 
 An opt-in release candidate; not the final stable 1.0.0 release.

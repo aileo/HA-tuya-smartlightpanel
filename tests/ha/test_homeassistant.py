@@ -5,6 +5,7 @@ from datetime import timedelta
 from importlib.util import find_spec
 from pathlib import Path
 import shutil
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -59,7 +60,7 @@ def panel_entity(hass, index):
     )
 
 
-async def setup_timer(hass):
+async def setup_timer(hass, flash_count=1):
     source = (
         Path(__file__).parents[2]
         / "blueprints/script/tuya_panel_lights/panel_timer.yaml"
@@ -76,7 +77,7 @@ async def setup_timer(hass):
                     "input": {
                         "target_device": device_id,
                         "default_duration": 1,
-                        "flash_count": 1,
+                        "flash_count": flash_count,
                         "flash_interval": 1,
                     },
                 }
@@ -182,28 +183,47 @@ async def test_options_restore_and_unload(hass, device_boundary):
     device_boundary[0].close.assert_called()
 
 
-async def test_blueprint_renamed_order_alert_and_shutdown(hass, freezer, device_boundary):
+@pytest.mark.parametrize("flash_count", [1, 2])
+async def test_blueprint_renamed_order_alert_and_shutdown(
+    hass, freezer, device_boundary, flash_count
+):
     await setup_entry(hass)
     registry = er.async_get(hass)
     registry.async_update_entity(panel_entity(hass, 1), new_entity_id="light.zebra")
     registry.async_update_entity(panel_entity(hass, 2), new_entity_id="light.accent")
     await hass.async_block_till_done()
-    await setup_timer(hass)
+    await setup_timer(hass, flash_count=flash_count)
+    commands = Mock()
+    commands.attach_mock(device_boundary[1], "on")
+    commands.attach_mock(device_boundary[2], "off")
     delays = watch_timer_delays(hass)
     timer = start_timer(hass)
     await delays.get()
     await tick(hass, freezer, 61)
-    for _ in range(3):
+    for _ in range(4 * flash_count + 1):
         await delays.get()
         await tick(hass, freezer, 1)
     await timer
-    assert [call.args[0] for call in device_boundary[2].await_args_list] == [1, 2]
+    alert_start = next(
+        index for index, command in enumerate(commands.mock_calls)
+        if command[0] == "off"
+    )
+    expected = []
+    for _ in range(flash_count):
+        for panel in (1, 2):
+            expected.extend([
+                call.off(panel), call.on(panel, 0, 100, 255), call.off(panel)
+            ])
+    expected.extend([call.off(1), call.off(2)])
+    assert commands.mock_calls[alert_start:] == expected
     assert hass.states.get("light.zebra").state == STATE_OFF
     assert hass.states.get("light.accent").state == STATE_OFF
-    assert any(call.args[1:] == (0, 100, 25) for call in device_boundary[1].await_args_list)
 
 
-async def test_blueprint_restart_stop_and_service_error(hass, freezer, device_boundary):
+@pytest.mark.parametrize("during_alert", [False, True])
+async def test_blueprint_restart_stop_and_service_error(
+    hass, freezer, device_boundary, during_alert
+):
     await setup_entry(hass)
     await setup_timer(hass)
     delays = watch_timer_delays(hass)
@@ -211,6 +231,11 @@ async def test_blueprint_restart_stop_and_service_error(hass, freezer, device_bo
     for _ in range(2):
         runs.append(start_timer(hass))
         await delays.get()
+        if during_alert:
+            await tick(hass, freezer, 61)
+            await delays.get()
+            await tick(hass, freezer, 1)
+            await delays.get()
     assert runs[0].done()
     assert not runs[1].done()
     assert hass.states.get("script.panel_timer").state == "on"
@@ -224,10 +249,24 @@ async def test_blueprint_restart_stop_and_service_error(hass, freezer, device_bo
     )
     assert hass.states.get("script.panel_timer").state == STATE_OFF
     calls = device_boundary[1].await_count
+    off_calls = device_boundary[2].await_count
     await tick(hass, freezer, 120)
     await hass.async_block_till_done()
     assert device_boundary[1].await_count == calls
-    assert device_boundary[2].await_count == 0
+    assert device_boundary[2].await_count == off_calls
     device_boundary[1].side_effect = PanelCommandError()
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call("script", "panel_timer", {}, blocking=True)
+
+
+async def test_blueprint_alert_off_failure_stops(hass, freezer, device_boundary):
+    await setup_entry(hass)
+    await setup_timer(hass)
+    delays = watch_timer_delays(hass)
+    timer = start_timer(hass)
+    await delays.get()
+    device_boundary[2].side_effect = PanelCommandError()
+    await tick(hass, freezer, 61)
+    with pytest.raises(HomeAssistantError):
+        await timer
+    device_boundary[2].assert_awaited_once_with(1)

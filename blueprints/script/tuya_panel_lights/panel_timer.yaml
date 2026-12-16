@@ -2,10 +2,12 @@ blueprint:
   name: Tuya Panel Lights - Sequential timer
   description: >-
     Start all panels green, then change each panel from green to red in numeric
-    panel-index order, independent of entity names. At completion, pulse all
-    panels between dim and bright red, then switch them off one by one. Requires Tuya Panel Lights
+    panel-index order, independent of entity names. At completion, blink each
+    panel fully off, bright red, then off in numeric-order sweeps, followed by
+    a final sequential shutdown. Other panels stay red until their first blink.
+    Requires Tuya Panel Lights
     v1.0.0-rc1 or newer and the device's global power already on.
-    Commands are serialized, so flashes may be staggered. Alert and shutdown
+    Commands are intentionally sequential. Alert and shutdown
     time are additional to the countdown. Restarting restarts the entire timer.
   domain: script
   homeassistant:
@@ -29,7 +31,8 @@ blueprint:
           unit_of_measurement: min
           mode: box
     flash_count:
-      name: Red flashes
+      name: Red blink sweeps
+      description: Each sweep blinks every panel once in numeric order.
       default: 5
       selector:
         number:
@@ -40,7 +43,7 @@ blueprint:
     flash_interval:
       name: Alert phase duration
       description: >-
-        Hold time for each dim/bright phase, and between sequential off commands.
+        Hold time for each panel's off/on phase, and between final shutdown commands.
         Service execution time is additional.
       default: 2
       selector:
@@ -219,22 +222,27 @@ sequence:
   - repeat:
       count: "{{ blink_count | int }}"
       sequence:
-        - service: light.turn_on
-          target:
-            entity_id: "{{ panel_entities }}"
-          data:
-            hs_color: [0, 100]
-            brightness: 25
-        - delay:
-            seconds: "{{ phase_duration | float }}"
-        - service: light.turn_on
-          target:
-            entity_id: "{{ panel_entities }}"
-          data:
-            hs_color: [0, 100]
-            brightness: 255
-        - delay:
-            seconds: "{{ phase_duration | float }}"
+        - repeat:
+            for_each: "{{ panel_entities }}"
+            sequence:
+              - variables:
+                  alert_panel: "{{ repeat.item }}"
+              - service: light.turn_off
+                target:
+                  entity_id: "{{ alert_panel }}"
+              - delay:
+                  seconds: "{{ phase_duration | float }}"
+              - service: light.turn_on
+                target:
+                  entity_id: "{{ alert_panel }}"
+                data:
+                  hs_color: [0, 100]
+                  brightness: 255
+              - delay:
+                  seconds: "{{ phase_duration | float }}"
+              - service: light.turn_off
+                target:
+                  entity_id: "{{ alert_panel }}"
 
   - repeat:
       for_each: "{{ panel_entities }}"

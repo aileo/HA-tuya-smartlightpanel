@@ -166,8 +166,12 @@ class TimerBlueprintTests(unittest.TestCase):
                 self.assertEqual(initial["data"], {
                     "hs_color": [120, 100], "brightness": 255
                 })
+                alert_start = next(
+                    index for index, event in enumerate(run.events)
+                    if event.get("service") == "light.turn_off"
+                )
                 countdown = [
-                    event for event in run.events if "service" in event
+                    event for event in run.events[:alert_start] if "service" in event
                     and isinstance(event["target"], str)
                     and event["service"] == "light.turn_on"
                 ]
@@ -182,40 +186,46 @@ class TimerBlueprintTests(unittest.TestCase):
                     self.assertEqual(hues, sorted(hues, reverse=True))
                     self.assertTrue(all(0 <= hue <= 120 for hue in hues))
                     self.assertEqual(hues[-1], 0)
-                alert = next(
-                    event for event in run.events if "service" in event
-                    and event["data"].get("brightness") == 25
-                )
                 self.assertAlmostEqual(
-                    alert["time"] - run.context["timer_start"],
+                    run.events[alert_start]["time"] - run.context["timer_start"],
                     duration * 60, delta=0.1,
                 )
 
     def test_alert_configuration_then_individual_shutdown(self):
-        for count, hold in ((1, 1), (3, 1.5), (5, 2), (20, 10)):
-            with self.subTest(count=count, hold=hold):
-                run = TimerRun(inputs={
+        for panels, count, hold in ((1, 1, 1), (3, 3, 1.5), (6, 5, 2), (12, 20, 10)):
+            with self.subTest(panels=panels, count=count, hold=hold):
+                run = TimerRun(panels=panels, inputs={
                     "default_duration": 1,
                     "flash_count": count,
                     "flash_interval": hold,
                 })
                 run.run()
-                first_dim = next(
+                alert_start = next(
                     index for index, event in enumerate(run.events)
-                    if event.get("data", {}).get("brightness") == 25
+                    if event.get("service") == "light.turn_off"
                 )
-                alert = run.events[first_dim:first_dim + count * 4]
-                for index in range(count):
-                    dim, dim_hold, bright, bright_hold = alert[index * 4:index * 4 + 4]
-                    for event, brightness in ((dim, 25), (bright, 255)):
-                        self.assertEqual(event["service"], "light.turn_on")
-                        self.assertEqual(event["target"], run.entities)
-                        self.assertEqual(event["data"], {
-                            "hs_color": [0, 100], "brightness": brightness
-                        })
-                    self.assertEqual(dim_hold["delay"], hold)
+                alert_end = alert_start + count * panels * 5
+                alert = run.events[alert_start:alert_end]
+                for index, entity in enumerate(run.entities * count):
+                    off, off_hold, bright, bright_hold, final_off = (
+                        alert[index * 5:index * 5 + 5]
+                    )
+                    for event in (off, final_off):
+                        self.assertEqual(event["service"], "light.turn_off")
+                        self.assertEqual(event["target"], entity)
+                        self.assertEqual(event["data"], {})
+                    self.assertEqual(bright["service"], "light.turn_on")
+                    self.assertEqual(bright["target"], entity)
+                    self.assertEqual(bright["data"], {
+                        "hs_color": [0, 100], "brightness": 255
+                    })
+                    self.assertEqual(off_hold["delay"], hold)
                     self.assertEqual(bright_hold["delay"], hold)
-                shutdown = run.events[first_dim + count * 4:]
+                self.assertFalse(any(
+                    event.get("data", {}).get("brightness") == 25
+                    for event in run.events
+                ))
+                shutdown = run.events[alert_end:]
                 self.assertEqual(len(shutdown), 2 * len(run.entities) - 1)
                 for index, entity in enumerate(run.entities):
                     event = shutdown[index * 2]
@@ -265,7 +275,10 @@ class TimerBlueprintTests(unittest.TestCase):
         self.assertEqual(
             [event["target"] for event in run.events
              if event.get("service") == "light.turn_off"],
-            run.entities,
+            [
+                entity for _ in range(run.inputs["flash_count"])
+                for entity in run.entities for _ in range(2)
+            ] + run.entities,
         )
 
     def test_empty_device_invalid_metadata_and_unavailable_report_errors(self):
@@ -301,7 +314,7 @@ class TimerBlueprintTests(unittest.TestCase):
             event["target"] for event in run.events
             if event.get("service") == "light.turn_off"
         ]
-        self.assertEqual(off_targets, run.entities[:1])
+        self.assertEqual(off_targets, [run.entities[0], run.entities[0]])
 
 
 if __name__ == "__main__":
