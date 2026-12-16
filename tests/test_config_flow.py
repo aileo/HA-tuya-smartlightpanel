@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import voluptuous as vol
 
@@ -55,6 +55,25 @@ with patch.dict(sys.modules, modules):
 
 
 class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
+    def reconfigure_flow(self):
+        flow = config_flow.TuyaPanelLightsConfigFlow()
+        entry = types.SimpleNamespace(data={
+            "device_id": "original-device",
+            "host": "127.0.0.1",
+            "local_key": "x" * 16,
+            "protocol_version": "3.5",
+            "panel_count": 12,
+        })
+        flow.context = {"entry_id": "entry"}
+        flow.hass = types.SimpleNamespace(
+            config_entries=types.SimpleNamespace(
+                async_get_entry=Mock(return_value=entry)
+            ),
+            async_add_executor_job=AsyncMock(),
+        )
+        flow.async_update_reload_and_abort = Mock(return_value={"type": "abort"})
+        return flow, entry
+
     async def test_setup_schema_panel_count_boundaries(self):
         flow = config_flow.TuyaPanelLightsConfigFlow()
         form = await flow.async_step_user()
@@ -85,6 +104,45 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await flow.async_step_init())["data_schema"]({})["panel_count"], 4)
         entry.options = {"panel_count": 9}
         self.assertEqual((await flow.async_step_init())["data_schema"]({})["panel_count"], 9)
+
+    async def test_reconfigure_preserves_identity_and_omitted_or_blank_key(self):
+        for key in (None, "", "y" * 16):
+            with self.subTest(key_present=bool(key)):
+                flow, entry = self.reconfigure_flow()
+                data = {"host": " 127.0.0.2 ", "protocol_version": "3.4"}
+                if key is not None:
+                    data["local_key"] = key
+                await flow.async_step_reconfigure(data)
+                candidate = flow.async_update_reload_and_abort.call_args.kwargs["data"]
+                self.assertEqual(candidate, {
+                    **entry.data,
+                    "host": "127.0.0.2",
+                    "local_key": key or entry.data["local_key"],
+                    "protocol_version": "3.4",
+                })
+                self.assertEqual(entry.data["host"], "127.0.0.1")
+                flow.hass.async_add_executor_job.assert_awaited_once()
+
+    async def test_reconfigure_rejects_bad_input_and_failed_connection(self):
+        for invalid in (
+            {"host": "not-an-address"},
+            {"local_key": "short"},
+            {"local_key": "\u20ac" * 16},
+        ):
+            flow, entry = self.reconfigure_flow()
+            result = await flow.async_step_reconfigure({
+                "host": "127.0.0.2", "protocol_version": "3.5", **invalid
+            })
+            self.assertEqual(result["errors"], {"base": "invalid_input"})
+            flow.async_update_reload_and_abort.assert_not_called()
+        flow, entry = self.reconfigure_flow()
+        flow.hass.async_add_executor_job.side_effect = ConnectionError()
+        result = await flow.async_step_reconfigure({
+            "host": "127.0.0.2", "protocol_version": "3.5"
+        })
+        self.assertEqual(result["errors"], {"base": "cannot_connect"})
+        self.assertEqual(entry.data["host"], "127.0.0.1")
+        flow.async_update_reload_and_abort.assert_not_called()
 
 
 if __name__ == "__main__":

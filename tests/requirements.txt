@@ -1,0 +1,5 @@
+tinytuya==1.22.0
+voluptuous
+PyYAML
+Jinja2
+awesomeversion

@@ -1,5 +1,20 @@
 # Tuya Panel Lights for Home Assistant
 
+## 1.0.0-rc1 preview
+
+This is an **opt-in prerelease**, not the stable 1.0.0 release. In Marketplace,
+enable the repository's **Pre-release** entity/switch to receive release
+candidates. In HACS, enable beta/prerelease versions when selecting a version.
+Install **v1.0.0-rc1**, restart Home Assistant, then import the matching blueprint.
+Existing device and entity identities are preserved on upgrade. Back up your
+configuration before trying a prerelease.
+
+The default branch may not contain the RC yet. Use the
+[tagged source and documentation](https://github.com/aileo/HA-tuya-smartlightpanel/tree/v1.0.0-rc1)
+and [release notes](https://github.com/aileo/HA-tuya-smartlightpanel/releases/tag/v1.0.0-rc1).
+Release-candidate installation and the new timer ending still need physical
+acceptance on your device; CI does not verify hardware behavior.
+
 ## This project is AI-generated.
 
 The source code and project structure were generated with the assistance of
@@ -12,9 +27,10 @@ assumptions. Review the code and test compatibility before relying on it.
 
 This custom integration is independent of the official Home Assistant Tuya
 integration. It targets a Tuya Smart Panel Lights device with a local RAW
-datapoint 61, tested at the protocol level with six panels and Tuya 3.5.
-The configured panel count can be 1–12, but other panel counts, devices,
-firmware versions and protocol versions may not work.
+datapoint 61, tested at the protocol level with Tuya 3.5. Individual colour,
+brightness and off control for panels 1-12 have been reported working by the
+maintainer. This is not a compatibility guarantee for other models, firmware
+or protocol versions. The configured panel count can be 1-12.
 Home Assistant 2024.4 or newer is required. TinyTuya 1.22.0 is installed by
 Home Assistant.
 
@@ -42,8 +58,8 @@ or manual installation. You do not need to use more than one method.
 
 1. Confirm that your Home Assistant version is 2024.4 or newer.
 2. Confirm that your Tuya Smart Panel Lights device supports local control
-   through RAW datapoint 61. Only a six-panel device has been tested; other
-   panel counts, models or firmware are not confirmed to work.
+   through RAW datapoint 61. Control for panels 1-12 has been reported working;
+   other models or firmware are not confirmed to work.
 3. Make sure the device is powered on and that Home Assistant can reach it over
    your network. Local communication was tested on TCP port 6668; network
    firewalls or isolation settings may prevent the connection.
@@ -56,7 +72,7 @@ or manual installation. You do not need to use more than one method.
 Home Assistant 2026.11 and newer includes Marketplace, which replaces the
 separately installed HACS integration.
 
-1. In Home Assistant, open **Settings â†’ Marketplace**.
+1. In Home Assistant, open **Settings > Marketplace**.
 2. Select **Add from link** and enter
    `https://github.com/aileo/HA-tuya-smartlightpanel`, then select **Add**.
    If Home Assistant asks for the content type, select **Integration**.
@@ -106,7 +122,7 @@ controls differ.
    describes one method; the exact process depends on your Tuya account and
    device. The local key is a credential. Do not put it in source files or
    share it in issues, logs, screenshots, or network captures.
-2. In Home Assistant, open **Settings â†’ Devices & services â†’ Add integration**.
+2. In Home Assistant, open **Settings > Devices & services > Add integration**.
    Search for and select **Tuya Panel Lights**.
 3. Enter the device ID, its current IPv4 address, the local key, a protocol
    version, and the number of panels (1–12, default 6). The local key must be
@@ -132,6 +148,80 @@ To change the panel count later, open the integration in **Settings → Devices
 count removes the excess panel entities from the entity registry; increasing
 it adds them again. Existing installations default to six panels.
 
+To update the IP address, local key or protocol later, use the integration
+entry's **Reconfigure** action. Leave the replacement key blank to retain the
+stored key. A failed connection check leaves the previous configuration intact;
+a successful change reloads the same entry without replacing its entities.
+
+## Sequential timer script blueprint
+
+[![Import timer blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Faileo%2FHA-tuya-smartlightpanel%2Fblob%2Fv1.0.0-rc1%2Fblueprints%2Fscript%2Ftuya_panel_lights%2Fpanel_timer.yaml)
+
+The [panel timer blueprint](blueprints/script/tuya_panel_lights/panel_timer.yaml)
+provides a reusable script: all panels start green, each progresses from green
+to red, all panels pulse red at the end, and then panels switch off one by one.
+It requires **Tuya Panel Lights v1.0.0-rc1 or newer** and Home Assistant 2024.4 or
+newer. Power on the whole device using its global control before starting.
+The script switches off individual panels, not the device's global power.
+
+### Install and create a timer
+
+Blueprints are installed separately; installing or updating this integration
+does not install the example automatically.
+
+1. Select the **Import timer blueprint** button above, choose your Home Assistant
+   instance, preview and confirm the import.
+2. Alternatively, open **Settings > Automations & scenes > Blueprints > Import
+   Blueprint** and paste
+   `https://github.com/aileo/HA-tuya-smartlightpanel/blob/v1.0.0-rc1/blueprints/script/tuya_panel_lights/panel_timer.yaml`.
+3. Alternatively, copy that file into
+   `<config>/blueprints/script/tuya_panel_lights/panel_timer.yaml`, then reload
+   scripts. If it does not appear in the blueprint list, restart Home Assistant.
+4. Create a script from the blueprint. Select the **Tuya Panel Lights** device
+   (not a separate official Tuya device), configure the settings, and save it.
+5. Run the generated script from Home Assistant or call it from an automation.
+   Starting it again restarts the entire timer, including during the end alert.
+
+| Setting | Default | Range |
+| --- | --- | --- |
+| Countdown duration | 30 minutes | 1-180 minutes |
+| Red flash count | 5 | 1-20 |
+| Alert phase duration | 2 seconds | 1-10 seconds |
+
+Each flash is dim red (brightness 25), then bright red (255), holding each
+phase for the configured interval. The same interval separates sequential off
+commands. The countdown excludes the initial green setup, end alert and
+shutdown. Commands are serialized and rate-limited, so physical flashes may
+be staggered and service execution adds to the phase hold times.
+
+Panels are ordered by the integration's stable `panel_index` attribute:
+1, 2, ..., 10, 11, 12, rather than alphabetically. Renaming entity IDs or display
+names does not change this order. Only this integration's panels on the selected
+device are controlled. Missing/duplicate indices and unavailable panels produce
+an error instead of silently choosing a different order.
+The numerical order need not match physical placement. Invalid inputs or failed commands
+stop the script with an error; inspect its **Traces** for details.
+
+To override the countdown duration for one run, call the generated script using
+its actual entity ID, for example:
+
+```yaml
+service: script.your_panel_timer
+data:
+  duration_minutes: 10
+```
+
+Omit `duration_minutes` to use the blueprint's configured default. The script
+does not restore previous colours; restarting starts again at green,
+and completion leaves all individual panels off.
+
+For later blueprint changes, update the integration first if a new minimum
+version is required, then import the newer published blueprint URL. Re-importing
+an imported blueprint replaces its definition and affects scripts based on it.
+Updating the integration alone does not update a blueprint. Stopping a running
+timer leaves panels at their last commanded state; it does not restore colours
+or complete the end alert.
+
 ## Protocol notes
 
 Physical testing confirmed local TinyTuya 3.5 communication on TCP 6668 and
@@ -143,11 +233,11 @@ change it or any other global datapoint.
 
 The payload starts with `00 01 00 0c`, followed by operation byte `01` for
 colour/ON or `02` for OFF, big-endian unsigned 16-bit hue, saturation and
-brightness, then marker `81` and panel index (1â€“12; only 1â€“6 tested). OFF
-commands zero bytes 5â€“10. For colour commands, Home Assistant hue (0â€“360),
-saturation (0â€“100) and brightness (0â€“255) are converted to the device's
+brightness, then marker `81` and panel index (1-12). OFF
+commands zero bytes 5-10. For colour commands, Home Assistant hue (0-360),
+saturation (0-100) and brightness (0-255) are converted to the device's
 unsigned 16-bit values;
-saturation and brightness are scaled to 0â€“1000 and rounded. No additional
+saturation and brightness are scaled to 0-1000 and rounded. No additional
 semantics are inferred, and individual states are not read from standard
 datapoints.
 
@@ -193,9 +283,17 @@ captures.
 
 ## Development
 
-Install TinyTuya 1.22.0 and voluptuous in a Python environment, then run
-`python -m unittest discover -s tests -v`. The tests use simulated devices and
-do not establish physical-device compatibility.
+In a Python environment, install test dependencies with
+`python -m pip install -r tests/requirements.txt`, then run
+`python -m unittest discover -s tests -v`. Blueprint checks parse YAML and
+simulate its templates and action sequence; integration tests use simulated
+devices. Neither establishes physical-device compatibility or replaces
+importing and running the blueprint in Home Assistant.
+
+Real Home Assistant smoke tests run separately on Linux to avoid contaminating
+HA with the fast tests' stubs. The CI targets are 2024.4.0 (Python 3.12) and
+2026.12.2 (Python 3.14). Commands and release instructions are in
+[AGENT.md](AGENT.md); changes for this candidate are in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

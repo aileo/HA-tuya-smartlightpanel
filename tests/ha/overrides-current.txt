@@ -1,0 +1,3 @@
+# The latest fixture release pins an older HA. Exercise current HA explicitly.
+homeassistant==2026.12.2
+SQLAlchemy==2.1.9

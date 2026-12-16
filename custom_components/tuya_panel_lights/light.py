@@ -70,6 +70,7 @@ class PanelLight(RestoreEntity, LightEntity):
     def extra_state_attributes(self):
         """Keep the last commanded colour available for restore while off."""
         attributes = dict(super().extra_state_attributes or {})
+        attributes["panel_index"] = self.panel
         if self._attr_hs_color is not None:
             attributes[ATTR_HS_COLOR] = self._attr_hs_color
         if self._attr_brightness is not None:

@@ -1,0 +1,60 @@
+name: Validate
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fast-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: python -m pip install -r tests/requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - run: python scripts/validate_release.py
+
+  home-assistant:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: minimum
+            python: "3.12"
+          - target: current
+            python: "3.14"
+    name: Home Assistant (${{ matrix.target }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install uv
+      - if: matrix.target == 'minimum'
+        run: uv pip install --system -r tests/ha/requirements-minimum.txt
+      - if: matrix.target == 'current'
+        run: uv pip install --system -r tests/ha/requirements-current.txt --override tests/ha/overrides-current.txt
+      - run: python -m pytest -v
+
+  hassfest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: home-assistant/actions/hassfest@master
+
+  hacs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hacs/action@main
+        with:
+          category: integration
+          # Custom-repository installation does not require catalog branding.
+          ignore: brands

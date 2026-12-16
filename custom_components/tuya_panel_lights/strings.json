@@ -10,17 +10,15 @@
           "local_key": "Local key",
           "protocol_version": "Tuya protocol version",
           "panel_count": "Number of panels"
-        },
-        "options": {
-          "step": {
-            "init": {
-              "title": "Configure panels",
-              "description": "Choose the number of panels (1–12). Reducing this number removes the excess panel entities.",
-              "data": {
-                "panel_count": "Number of panels"
-              }
-            }
-          }
+        }
+      },
+      "reconfigure": {
+        "title": "Update panel connection",
+        "description": "Update the connection without replacing panel entities. Leave the local key blank to keep the stored key.",
+        "data": {
+          "host": "Device IPv4 address",
+          "local_key": "New local key (optional)",
+          "protocol_version": "Tuya protocol version"
         }
       }
     },
@@ -29,7 +27,20 @@
       "cannot_connect": "Could not connect or read device status. Check the credentials, protocol version, and network."
     },
     "abort": {
-      "already_configured": "This device is already configured."
+      "already_configured": "This device is already configured.",
+      "reconfigure_successful": "Connection updated successfully.",
+      "unknown_entry": "This device configuration no longer exists."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Configure panels",
+        "description": "Choose the number of panels (1–12). Reducing this number removes the excess panel entities.",
+        "data": {
+          "panel_count": "Number of panels"
+        }
+      }
     }
   }
 }

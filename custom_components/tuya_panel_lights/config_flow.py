@@ -21,6 +21,16 @@ from .const import (
 from .coordinator import validate_connection
 
 
+def _validate_input(data):
+    """Validate and normalize local connection details without logging them."""
+    data[CONF_DEVICE_ID] = data[CONF_DEVICE_ID].strip()
+    data[CONF_HOST] = data[CONF_HOST].strip()
+    if ipaddress.ip_address(data[CONF_HOST]).version != 4:
+        raise ValueError("An IPv4 address is required")
+    if not data[CONF_DEVICE_ID] or len(data[CONF_LOCAL_KEY].encode("latin-1")) != 16:
+        raise ValueError("Invalid local credentials")
+
+
 class TuyaPanelLightsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Configure a local panel device."""
 
@@ -35,16 +45,9 @@ class TuyaPanelLightsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Collect credentials and validate the connection."""
         errors = {}
         if user_input is not None:
-            user_input[CONF_DEVICE_ID] = user_input[CONF_DEVICE_ID].strip()
-            user_input[CONF_HOST] = user_input[CONF_HOST].strip()
+            user_input = dict(user_input)
             try:
-                address = ipaddress.ip_address(user_input[CONF_HOST])
-                if address.version != 4:
-                    raise ValueError
-                if not user_input[CONF_DEVICE_ID] or len(
-                    user_input[CONF_LOCAL_KEY].encode("latin-1")
-                ) != 16:
-                    raise ValueError
+                _validate_input(user_input)
             except ValueError:
                 errors["base"] = "invalid_input"
             else:
@@ -75,6 +78,51 @@ class TuyaPanelLightsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             }
         )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+
+    async def async_step_reconfigure(self, user_input=None):
+        """Update connection details without replacing the device or entities."""
+        entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
+        if entry is None:
+            return self.async_abort(reason="unknown_entry")
+
+        errors = {}
+        if user_input is not None:
+            candidate = {
+                **entry.data,
+                CONF_HOST: user_input[CONF_HOST],
+                CONF_LOCAL_KEY: user_input.get(CONF_LOCAL_KEY)
+                or entry.data[CONF_LOCAL_KEY],
+                CONF_PROTOCOL_VERSION: user_input[CONF_PROTOCOL_VERSION],
+            }
+            try:
+                _validate_input(candidate)
+            except ValueError:
+                errors["base"] = "invalid_input"
+            else:
+                try:
+                    await self.hass.async_add_executor_job(validate_connection, candidate)
+                except (ConnectionError, OSError, ValueError):
+                    errors["base"] = "cannot_connect"
+                else:
+                    return self.async_update_reload_and_abort(
+                        entry, data=candidate, reason="reconfigure_successful"
+                    )
+
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_HOST, default=entry.data[CONF_HOST]): str,
+                vol.Optional(CONF_LOCAL_KEY): selector.TextSelector(
+                    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+                ),
+                vol.Required(
+                    CONF_PROTOCOL_VERSION,
+                    default=entry.data[CONF_PROTOCOL_VERSION],
+                ): vol.In(["3.3", "3.4", "3.5"]),
+            }
+        )
+        return self.async_show_form(
+            step_id="reconfigure", data_schema=schema, errors=errors
+        )
 
 
 class TuyaPanelLightsOptionsFlow(config_entries.OptionsFlow):

@@ -1,0 +1,250 @@
+blueprint:
+  name: Tuya Panel Lights - Sequential timer
+  description: >-
+    Start all panels green, then change each panel from green to red in numeric
+    panel-index order, independent of entity names. At completion, pulse all
+    panels between dim and bright red, then switch them off one by one. Requires Tuya Panel Lights
+    v1.0.0-rc1 or newer and the device's global power already on.
+    Commands are serialized, so flashes may be staggered. Alert and shutdown
+    time are additional to the countdown. Restarting restarts the entire timer.
+  domain: script
+  homeassistant:
+    min_version: "2024.4.0"
+  input:
+    target_device:
+      name: Panel device
+      selector:
+        device:
+          filter:
+            - integration: tuya_panel_lights
+    default_duration:
+      name: Default duration
+      description: Can be overridden with duration_minutes when calling the script.
+      default: 30
+      selector:
+        number:
+          min: 1
+          max: 180
+          step: 1
+          unit_of_measurement: min
+          mode: box
+    flash_count:
+      name: Red flashes
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 20
+          step: 1
+          mode: box
+    flash_interval:
+      name: Alert phase duration
+      description: >-
+        Hold time for each dim/bright phase, and between sequential off commands.
+        Service execution time is additional.
+      default: 2
+      selector:
+        number:
+          min: 1
+          max: 10
+          step: 0.5
+          unit_of_measurement: s
+          mode: box
+
+icon: mdi:timer-sand
+mode: restart
+
+fields:
+  duration_minutes:
+    name: Duration override
+    description: Optional override of the blueprint's default duration.
+    selector:
+      number:
+        min: 1
+        max: 180
+        step: 1
+        unit_of_measurement: min
+        mode: box
+
+variables:
+  target_device: !input target_device
+  configured_duration: !input default_duration
+  alert_count: !input flash_count
+  alert_interval: !input flash_interval
+
+sequence:
+  - variables:
+      total_duration: "{{ duration_minutes | default(configured_duration) | float(-1) }}"
+      blink_count: "{{ alert_count | float(-1) }}"
+      phase_duration: "{{ alert_interval | float(-1) }}"
+
+  - if:
+      - condition: template
+        value_template: "{{ target_device is not string or not target_device }}"
+    then:
+      - stop: Select a Tuya Panel Lights device.
+        error: true
+
+  - if:
+      - condition: template
+        value_template: "{{ not (1 <= total_duration | float <= 180) }}"
+    then:
+      - stop: Duration must be a number between 1 and 180 minutes.
+        error: true
+
+  - if:
+      - condition: template
+        value_template: >-
+          {{ not (1 <= blink_count | float <= 20)
+             or blink_count | float != blink_count | int }}
+    then:
+      - stop: Flash count must be a whole number between 1 and 20.
+        error: true
+
+  - if:
+      - condition: template
+        value_template: "{{ not (1 <= phase_duration | float <= 10) }}"
+    then:
+      - stop: Alert phase duration must be between 1 and 10 seconds.
+        error: true
+
+  - variables:
+      device_lights: >-
+        {{ device_entities(target_device)
+           | select('in', integration_entities('tuya_panel_lights'))
+           | select('match', '^light[.]') | list }}
+
+  - if:
+      - condition: template
+        value_template: "{{ device_lights | count == 0 }}"
+    then:
+      - stop: No light entities found on the selected device.
+        error: true
+
+  - if:
+      - condition: template
+        value_template: >-
+          {%- set ns = namespace(invalid=false) -%}
+          {%- for entity in device_lights -%}
+            {%- set index = state_attr(entity, 'panel_index') -%}
+            {%- if index is not integer or index < 1 or index > 12
+               or states(entity) == 'unavailable' -%}
+              {%- set ns.invalid = true -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.invalid }}
+    then:
+      - stop: Panel metadata is missing, invalid or unavailable. Upgrade Tuya Panel Lights to v1.0.0-rc1 or newer and enable the panel entities.
+        error: true
+
+  - variables:
+      panel_entities: >-
+        {%- set ns = namespace(panels=[]) -%}
+        {%- for entity in device_lights -%}
+          {%- set ns.panels = ns.panels + [{
+            'entity_id': entity,
+            'number': state_attr(entity, 'panel_index')
+          }] -%}
+        {%- endfor -%}
+        {{ ns.panels | sort(attribute='number') | map(attribute='entity_id') | list }}
+      panel_count: "{{ panel_entities | count }}"
+      panel_duration: "{{ total_duration | float * 60 / (panel_count | int) }}"
+      update_interval: "{{ [10, [1, (panel_duration | float) / 24] | max] | min }}"
+
+  - if:
+      - condition: template
+        value_template: >-
+          {{ panel_entities | map('state_attr', 'panel_index') | unique | list | count
+             != panel_count | int }}
+    then:
+      - stop: Duplicate panel indices found on this device.
+        error: true
+
+  - service: light.turn_on
+    target:
+      entity_id: "{{ panel_entities }}"
+    data:
+      hs_color: [120, 100]
+      brightness: 255
+
+  - variables:
+      timer_start: "{{ now().timestamp() }}"
+
+  - repeat:
+      count: "{{ panel_count | int }}"
+      sequence:
+        - variables:
+            current_panel: "{{ panel_entities[repeat.index - 1] }}"
+            panel_start: >-
+              {{ timer_start | float + (repeat.index - 1) * (panel_duration | float) }}
+            panel_end: >-
+              {{ timer_start | float + repeat.index * (panel_duration | float) }}
+
+        - repeat:
+            while:
+              - condition: template
+                value_template: "{{ now().timestamp() < panel_end | float }}"
+            sequence:
+              - variables:
+                  progress: >-
+                    {{ [1, [0, (now().timestamp() - (panel_start | float))
+                       / (panel_duration | float)] | max] | min }}
+
+              - service: light.turn_on
+                target:
+                  entity_id: "{{ current_panel }}"
+                data:
+                  hs_color:
+                    - "{{ (120 * (1 - (progress | float))) | round(1) }}"
+                    - 100
+                  brightness: 255
+
+              - variables:
+                  remaining: "{{ (panel_end | float) - now().timestamp() }}"
+
+              - if:
+                  - condition: template
+                    value_template: "{{ remaining | float > 0 }}"
+                then:
+                  - delay:
+                      seconds: "{{ [update_interval | float, remaining | float] | min }}"
+
+        - service: light.turn_on
+          target:
+            entity_id: "{{ current_panel }}"
+          data:
+            hs_color: [0, 100]
+            brightness: 255
+
+  - repeat:
+      count: "{{ blink_count | int }}"
+      sequence:
+        - service: light.turn_on
+          target:
+            entity_id: "{{ panel_entities }}"
+          data:
+            hs_color: [0, 100]
+            brightness: 25
+        - delay:
+            seconds: "{{ phase_duration | float }}"
+        - service: light.turn_on
+          target:
+            entity_id: "{{ panel_entities }}"
+          data:
+            hs_color: [0, 100]
+            brightness: 255
+        - delay:
+            seconds: "{{ phase_duration | float }}"
+
+  - repeat:
+      for_each: "{{ panel_entities }}"
+      sequence:
+        - service: light.turn_off
+          target:
+            entity_id: "{{ repeat.item }}"
+        - if:
+            - condition: template
+              value_template: "{{ repeat.index < panel_count | int }}"
+          then:
+            - delay:
+                seconds: "{{ phase_duration | float }}"

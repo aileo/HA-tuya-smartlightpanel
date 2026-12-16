@@ -1,0 +1,30 @@
+name: Bug report
+description: Report a reproducible integration or blueprint problem.
+body:
+  - type: markdown
+    attributes:
+      value: Do not include local keys, device IDs, addresses, network details or packet captures.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Home Assistant version and integration version.
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware
+      description: Model, firmware, panel count and protocol version, without identifiers.
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Steps and behavior
+      description: Steps to reproduce, expected result and actual physical result.
+    validations:
+      required: true
+  - type: textarea
+    id: errors
+    attributes:
+      label: Sanitized errors or script trace
+      description: Remove all credentials and identifying/network details before posting.

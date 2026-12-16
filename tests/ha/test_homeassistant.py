@@ -1,0 +1,185 @@
+"""Exercise setup, lifecycle and the blueprint in HA, not fake HA classes."""
+
+from datetime import timedelta
+from pathlib import Path
+import shutil
+
+import pytest
+
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.const import STATE_OFF
+from homeassistant.core import State
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    mock_restore_cache,
+)
+
+from custom_components.tuya_panel_lights.protocol import PanelCommandError
+
+
+DOMAIN = "tuya_panel_lights"
+DATA = {
+    "device_id": "test-device",
+    "host": "127.0.0.1",
+    "local_key": "x" * 16,
+    "protocol_version": "3.5",
+    "panel_count": 2,
+}
+
+
+async def setup_entry(hass, count=2):
+    entry = MockConfigEntry(
+        domain=DOMAIN, title="Tuya Panel Lights",
+        unique_id="test-device", data={**DATA, "panel_count": count},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+def panel_entity(hass, index):
+    return er.async_get(hass).async_get_entity_id(
+        "light", DOMAIN, f"test-device_panel_{index}"
+    )
+
+
+async def setup_timer(hass):
+    source = (
+        Path(__file__).parents[2]
+        / "blueprints/script/tuya_panel_lights/panel_timer.yaml"
+    )
+    target = Path(hass.config.path("blueprints/script/tuya_panel_lights/panel_timer.yaml"))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+    device_id = er.async_get(hass).async_get(panel_entity(hass, 1)).device_id
+    assert await async_setup_component(hass, "script", {
+        "script": {
+            "panel_timer": {
+                "use_blueprint": {
+                    "path": "tuya_panel_lights/panel_timer.yaml",
+                    "input": {
+                        "target_device": device_id,
+                        "default_duration": 1,
+                        "flash_count": 1,
+                        "flash_interval": 1,
+                    },
+                }
+            }
+        }
+    })
+    await hass.async_block_till_done()
+    assert hass.states.get("script.panel_timer") is not None
+
+
+async def tick(hass, freezer, seconds):
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+
+
+async def test_user_setup_connection_error_and_duplicate(hass, device_boundary):
+    device, _, _ = device_boundary
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    assert result["step_id"] == "user"
+    device.status.side_effect = ConnectionError()
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], DATA)
+    assert result["errors"] == {"base": "cannot_connect"}
+    device.status.side_effect = None
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], DATA)
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+    duplicate = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}, data=DATA
+    )
+    assert duplicate["reason"] == "already_configured"
+
+
+async def test_reconfigure_preserves_identity_and_failed_attempt(hass, device_boundary):
+    device, _, _ = device_boundary
+    entry = await setup_entry(hass)
+    original_entity = panel_entity(hass, 1)
+    old_data = dict(entry.data)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
+    )
+    device.status.side_effect = ConnectionError()
+    candidate = {"host": "127.0.0.2", "protocol_version": "3.5", "local_key": ""}
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], candidate)
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert dict(entry.data) == old_data
+    device.status.side_effect = None
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], candidate)
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    assert entry.data["host"] == "127.0.0.2"
+    assert entry.data["local_key"] == old_data["local_key"]
+    assert entry.unique_id == "test-device"
+    assert panel_entity(hass, 1) == original_entity
+
+
+async def test_options_restore_and_unload(hass, device_boundary):
+    mock_restore_cache(hass, [
+        State("light.tuya_panel_lights_panel_1", STATE_OFF, {
+            "hs_color": [210, 45], "brightness": 93,
+        })
+    ])
+    entry = await setup_entry(hass)
+    first = panel_entity(hass, 1)
+    assert hass.states.get(first).state == STATE_OFF
+    await hass.services.async_call("light", "turn_on", {"entity_id": first}, blocking=True)
+    device_boundary[1].assert_awaited_with(1, 210, 45, 93)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"panel_count": 1}
+    )
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert panel_entity(hass, 2) is None
+    assert panel_entity(hass, 1) == first
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    device_boundary[0].close.assert_called()
+
+
+async def test_blueprint_renamed_order_alert_and_shutdown(hass, freezer, device_boundary):
+    await setup_entry(hass)
+    registry = er.async_get(hass)
+    registry.async_update_entity(panel_entity(hass, 1), new_entity_id="light.zebra")
+    registry.async_update_entity(panel_entity(hass, 2), new_entity_id="light.accent")
+    await hass.async_block_till_done()
+    await setup_timer(hass)
+    await hass.services.async_call("script", "panel_timer", {}, blocking=False)
+    await hass.async_block_till_done()
+    await tick(hass, freezer, 61)
+    for _ in range(5):
+        await tick(hass, freezer, 1)
+    assert [call.args[0] for call in device_boundary[2].await_args_list] == [1, 2]
+    assert hass.states.get("light.zebra").state == STATE_OFF
+    assert hass.states.get("light.accent").state == STATE_OFF
+    assert any(call.args[1:] == (0, 100, 25) for call in device_boundary[1].await_args_list)
+
+
+async def test_blueprint_restart_stop_and_service_error(hass, freezer, device_boundary):
+    await setup_entry(hass)
+    await setup_timer(hass)
+    for _ in range(2):
+        await hass.services.async_call("script", "panel_timer", {}, blocking=False)
+        await hass.async_block_till_done()
+    assert hass.states.get("script.panel_timer").state == "on"
+    await hass.services.async_call(
+        "script", "turn_off", {"entity_id": "script.panel_timer"}, blocking=True
+    )
+    calls = device_boundary[1].await_count
+    await tick(hass, freezer, 120)
+    assert device_boundary[1].await_count == calls
+    assert device_boundary[2].await_count == 0
+    device_boundary[1].side_effect = PanelCommandError()
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call("script", "panel_timer", {}, blocking=True)

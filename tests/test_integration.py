@@ -173,7 +173,7 @@ class LightTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(panel._attr_brightness, 128)
         self.assertEqual(
             panel.extra_state_attributes,
-            {"hs_color": (172, 100), "brightness": 128},
+            {"panel_index": 3, "hs_color": (172, 100), "brightness": 128},
         )
         client.async_send_off.assert_awaited_once_with(3)
 
