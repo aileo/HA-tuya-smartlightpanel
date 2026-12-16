@@ -11,9 +11,12 @@ from homeassistant.helpers import selector
 from .const import (
     CONF_DEVICE_ID,
     CONF_LOCAL_KEY,
+    CONF_PANEL_COUNT,
     CONF_PROTOCOL_VERSION,
+    DEFAULT_PANEL_COUNT,
     DEFAULT_PROTOCOL_VERSION,
     DOMAIN,
+    MAX_PANEL_COUNT,
 )
 from .coordinator import validate_connection
 
@@ -22,6 +25,11 @@ class TuyaPanelLightsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Configure a local panel device."""
 
     VERSION = 1
+
+    @staticmethod
+    def async_get_options_flow(config_entry):
+        """Allow the panel count to be changed after setup."""
+        return TuyaPanelLightsOptionsFlow(config_entry)
 
     async def async_step_user(self, user_input=None):
         """Collect credentials and validate the connection."""
@@ -61,6 +69,34 @@ class TuyaPanelLightsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 vol.Required(
                     CONF_PROTOCOL_VERSION, default=DEFAULT_PROTOCOL_VERSION
                 ): vol.In(["3.3", "3.4", "3.5"]),
+                vol.Required(
+                    CONF_PANEL_COUNT, default=DEFAULT_PANEL_COUNT
+                ): vol.All(int, vol.Range(min=1, max=MAX_PANEL_COUNT)),
             }
         )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+
+
+class TuyaPanelLightsOptionsFlow(config_entries.OptionsFlow):
+    """Configure the number of panels."""
+
+    def __init__(self, config_entry):
+        self._entry = config_entry
+
+    async def async_step_init(self, user_input=None):
+        """Set the number of panel entities."""
+        if user_input is not None:
+            return self.async_create_entry(title="", data=user_input)
+        count = self._entry.options.get(
+            CONF_PANEL_COUNT, self._entry.data.get(CONF_PANEL_COUNT, DEFAULT_PANEL_COUNT)
+        )
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_PANEL_COUNT, default=count): vol.All(
+                        int, vol.Range(min=1, max=MAX_PANEL_COUNT)
+                    )
+                }
+            ),
+        )

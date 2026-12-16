@@ -4,6 +4,8 @@ import base64
 import math
 import struct
 
+from .const import MAX_PANEL_COUNT
+
 
 class PanelCommandError(Exception):
     """A panel command could not be sent."""
@@ -18,8 +20,12 @@ def _number(value, minimum, maximum, name):
 
 
 def _validate_panel(panel):
-    if isinstance(panel, bool) or not isinstance(panel, int) or not 1 <= panel <= 6:
-        raise ValueError("panel must be an integer between 1 and 6")
+    if (
+        isinstance(panel, bool)
+        or not isinstance(panel, int)
+        or not 1 <= panel <= MAX_PANEL_COUNT
+    ):
+        raise ValueError(f"panel must be an integer between 1 and {MAX_PANEL_COUNT}")
 
 
 def encode_panel_command(panel, hue, saturation, brightness):

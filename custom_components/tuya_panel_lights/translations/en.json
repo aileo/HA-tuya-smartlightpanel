@@ -8,7 +8,19 @@
           "device_id": "Tuya device ID",
           "host": "Device IPv4 address",
           "local_key": "Local key",
-          "protocol_version": "Tuya protocol version"
+          "protocol_version": "Tuya protocol version",
+          "panel_count": "Number of panels"
+        },
+        "options": {
+          "step": {
+            "init": {
+              "title": "Configure panels",
+              "description": "Choose the number of panels (1–12). Reducing this number removes the excess panel entities.",
+              "data": {
+                "panel_count": "Number of panels"
+              }
+            }
+          }
         }
       }
     },

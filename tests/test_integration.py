@@ -56,7 +56,8 @@ fake_modules = {
         "homeassistant", "homeassistant.components",
         "homeassistant.components.light", "homeassistant.const",
         "homeassistant.exceptions", "homeassistant.helpers",
-        "homeassistant.helpers.device_registry", "homeassistant.helpers.restore_state",
+        "homeassistant.helpers.device_registry", "homeassistant.helpers.entity_registry",
+        "homeassistant.helpers.restore_state",
     )
 }
 light_module = fake_modules["homeassistant.components.light"]
@@ -66,15 +67,76 @@ light_module.ColorMode = types.SimpleNamespace(HS="hs")
 light_module.LightEntity = LightEntity
 fake_modules["homeassistant.const"].STATE_ON = "on"
 fake_modules["homeassistant.const"].STATE_OFF = "off"
+fake_modules["homeassistant.const"].Platform = types.SimpleNamespace(LIGHT="light")
 fake_modules["homeassistant.exceptions"].HomeAssistantError = HomeAssistantError
 fake_modules["homeassistant.helpers.device_registry"].DeviceInfo = dict
 fake_modules["homeassistant.helpers.restore_state"].RestoreEntity = RestoreEntity
 with patch.dict(sys.modules, fake_modules):
     light = load("light")
 coordinator = load("coordinator")
+with patch.dict(sys.modules, fake_modules):
+    spec = importlib.util.spec_from_file_location(f"{PACKAGE}.bootstrap", ROOT / "__init__.py")
+    bootstrap = importlib.util.module_from_spec(spec)
+    bootstrap.__package__ = PACKAGE
+    spec.loader.exec_module(bootstrap)
 
 
 class LightTests(unittest.IsolatedAsyncioTestCase):
+    async def test_configured_counts_and_registry_cleanup(self):
+        registry = Mock()
+        registry.async_get_entity_id.side_effect = (
+            lambda domain, platform, unique: unique
+        )
+        registry.async_get.side_effect = lambda entity_id: types.SimpleNamespace(
+            config_entry_id="other" if entity_id.endswith("_8") else "entry"
+        )
+        entry = types.SimpleNamespace(
+            entry_id="entry",
+            data={const.CONF_DEVICE_ID: "test-device"},
+            options={},
+            runtime_data=object(),
+        )
+        added = []
+        with patch.object(light.er, "async_get", return_value=registry, create=True):
+            await light.async_setup_entry(None, entry, lambda entities: added.extend(entities))
+            self.assertEqual([panel.panel for panel in added], list(range(1, 7)))
+            removed = {call.args[0] for call in registry.async_remove.call_args_list}
+            self.assertEqual(
+                removed, {f"test-device_panel_{i}" for i in range(7, 13) if i != 8}
+            )
+            registry.reset_mock()
+            entry.options = {const.CONF_PANEL_COUNT: 12}
+            added.clear()
+            await light.async_setup_entry(None, entry, lambda entities: added.extend(entities))
+            self.assertEqual([panel.panel for panel in added], list(range(1, 13)))
+            registry.async_remove.assert_not_called()
+            entry.options = {const.CONF_PANEL_COUNT: 1}
+            added.clear()
+            await light.async_setup_entry(None, entry, lambda entities: added.extend(entities))
+            self.assertEqual([panel.panel for panel in added], [1])
+            self.assertIn("test-device_panel_2", {
+                call.args[0] for call in registry.async_remove.call_args_list
+            })
+            entry.data[const.CONF_PANEL_COUNT] = 4
+            entry.options = {}
+            added.clear()
+            await light.async_setup_entry(None, entry, lambda entities: added.extend(entities))
+            self.assertEqual([panel.panel for panel in added], list(range(1, 5)))
+
+    async def test_options_listener_reloads_entry(self):
+        hass = types.SimpleNamespace(config_entries=types.SimpleNamespace(
+            async_forward_entry_setups=AsyncMock(), async_reload=AsyncMock()
+        ))
+        entry = Mock()
+        entry.data = {}
+        entry.entry_id = "entry"
+        with patch.object(bootstrap, "PanelCoordinator"):
+            self.assertTrue(await bootstrap.async_setup_entry(hass, entry))
+        entry.add_update_listener.assert_called_once_with(bootstrap.async_reload_entry)
+        entry.async_on_unload.assert_called_once_with(entry.add_update_listener.return_value)
+        await bootstrap.async_reload_entry(hass, entry)
+        hass.config_entries.async_reload.assert_awaited_once_with("entry")
+
     async def test_independent_states_and_failed_command(self):
         client = types.SimpleNamespace(async_send=AsyncMock())
         first = light.PanelLight(client, "test-device", 1)
