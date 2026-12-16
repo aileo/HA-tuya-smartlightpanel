@@ -23,12 +23,11 @@ restored after restart when available. External controls, global power and
 mode changes may make these states inaccurate. Until the first command or a
 restored state, a panel's state is unknown.
 
-Individual panel on/off has not been verified. A colour command is displayed
-as on after sending, but this does not verify physical power. Turning off an
-individual panel is deliberately unsupported and raises an error, including
-when Home Assistant translates zero brightness into an off command. Use the
-device's own global control to turn it off. A successful local send does not
-confirm that the device applied the command.
+Individual panel ON/OFF commands are sent separately for each panel. OFF state
+and colour/brightness represent the last successfully issued commands, not
+physical state feedback. The last colour and brightness are preserved while a
+panel is off and restored after restart when available. A successful local
+send does not confirm that the device applied the command.
 
 ## Installation and setup
 
@@ -116,7 +115,7 @@ controls differ.
 5. After setup, confirm that six panel light entities are available. Test one
    panel at a time and verify the physical result. A successful send is not
    confirmation that the device applied the command; individual panel state
-   and on/off are not supported.
+   is not reported by the device.
 
 TinyTuya is installed by Home Assistant; do not install it separately for this
 integration. The local key is stored in the Home Assistant config entry. Protect
@@ -126,22 +125,23 @@ required for configuration.
 ## Protocol notes
 
 Physical testing confirmed local TinyTuya 3.5 communication on TCP 6668 and
-that a 13-byte Base64 RAW value sent to DP 61 with `nowait=True` changes an
-individual panel's colour. The device returns an empty response. Hexadecimal
-text is not accepted in place of Base64. Whether DP 21 must already be set to
-`colour` is **unknown**; this integration does not change it or any other
-global datapoint.
+that 13-byte Base64 RAW values sent to DP 61 with `nowait=True` change an
+individual panel's colour or switch it off. The device returns an empty
+response. Hexadecimal text is not accepted in place of Base64. Whether DP 21
+must already be set to `colour` is **unknown**; this integration does not
+change it or any other global datapoint.
 
-The current payload interpretation uses five leading bytes `00 01 00 0c 01`,
-then big-endian unsigned 16-bit hue, saturation and brightness, then `81` and
-the panel index (1â€“6). Paint mode `01`, gradient flag `00`, the constant `0c`,
-segment flag `01` and marker `81` are observed values. The first byte `00` is
-an assumption: its value and meaning are not established by the available
-protocol description. The exact meanings of undocumented fields remain
-unknown. Hue is assumed to be 0â€“360; saturation and brightness use 0â€“1000.
-Home Assistant saturation (0â€“100) and brightness (0â€“255) are scaled and rounded
-to the device range. The integration does not infer extra semantics from the
-unknown fields or read individual states from standard datapoints.
+The payload starts with `00 01 00 0c`, followed by operation byte `01` for
+colour/ON or `02` for OFF, big-endian unsigned 16-bit hue, saturation and
+brightness, then marker `81` and panel index (1â€“6). OFF commands zero bytes
+5â€“10. For colour commands, Home Assistant hue (0â€“360), saturation (0â€“100)
+and brightness (0â€“255) are converted to the device's unsigned 16-bit values;
+saturation and brightness are scaled to 0â€“1000 and rounded. No additional
+semantics are inferred, and individual states are not read from standard
+datapoints.
+
+For example, panel 3 OFF is `AAEADAIAAAAAAACBAw==`. No global datapoint is
+used for individual OFF.
 
 ## Manual hardware testing
 
@@ -150,13 +150,15 @@ unknown fields or read individual states from standard datapoints.
    credentials or network details.
 2. Configure the integration, then change the hue, saturation and brightness of
    one panel. Verify visually that only that panel changes. Repeat for all six.
-3. Check behavior in different global modes using the normal device controls;
+3. Switch one panel off, confirm other panels remain unchanged, then switch it
+   on and verify its last colour and brightness are restored.
+4. Check behavior in different global modes using the normal device controls;
    the integration itself never switches modes. Report whether colour mode was
    necessary, without assuming that it is.
-4. Restart Home Assistant and check that the displayed last commanded values
-   return. Change the device externally and confirm that the displayed values
-   are not presented as live feedback.
-5. Test a disconnected device and confirm a command reports an error. Reconnect
+5. Restart Home Assistant and check that the displayed last commanded values
+   return, including colour and brightness for an off panel. Change the device
+   externally and confirm that displayed values are not live feedback.
+6. Test a disconnected device and confirm a command reports an error. Reconnect
    and retry. Do not rely on the controls for safety-critical use.
 
 ## Troubleshooting and compatibility reports

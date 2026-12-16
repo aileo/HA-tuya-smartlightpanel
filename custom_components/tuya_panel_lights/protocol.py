@@ -17,10 +17,14 @@ def _number(value, minimum, maximum, name):
     return value
 
 
-def encode_panel_command(panel, hue, saturation, brightness):
-    """Encode HA hue, saturation percentage, and brightness (0–255)."""
+def _validate_panel(panel):
     if isinstance(panel, bool) or not isinstance(panel, int) or not 1 <= panel <= 6:
         raise ValueError("panel must be an integer between 1 and 6")
+
+
+def encode_panel_command(panel, hue, saturation, brightness):
+    """Encode HA hue, saturation percentage, and brightness (0–255)."""
+    _validate_panel(panel)
     hue = _number(hue, 0, 360, "hue")
     saturation = _number(saturation, 0, 100, "saturation")
     brightness = _number(brightness, 0, 255, "brightness")
@@ -40,12 +44,29 @@ def encode_panel_command(panel, hue, saturation, brightness):
     return base64.b64encode(payload).decode("ascii")
 
 
-def send_panel_command(device, panel, hue, saturation, brightness):
-    """Send a panel command; an empty nowait response is expected."""
-    payload = encode_panel_command(panel, hue, saturation, brightness)
+def encode_panel_off_command(panel):
+    """Encode the RAW command to switch off one panel."""
+    _validate_panel(panel)
+    payload = struct.pack(">5BHHH2B", 0, 1, 0, 12, 2, 0, 0, 0, 0x81, panel)
+    return base64.b64encode(payload).decode("ascii")
+
+
+def _send_command(device, payload):
     try:
         result = device.set_value(61, payload, nowait=True)
     except Exception as err:
         raise PanelCommandError("Unable to send panel command") from err
     if result is not None:
         raise PanelCommandError("Device returned an unexpected command response")
+
+
+def send_panel_command(device, panel, hue, saturation, brightness):
+    """Send a panel command; an empty nowait response is expected."""
+    payload = encode_panel_command(panel, hue, saturation, brightness)
+    _send_command(device, payload)
+
+
+def send_panel_off_command(device, panel):
+    """Send an individual panel OFF command; an empty response is expected."""
+    payload = encode_panel_off_command(panel)
+    _send_command(device, payload)

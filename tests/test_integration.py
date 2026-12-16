@@ -41,7 +41,9 @@ class RestoreEntity:
 
 
 class LightEntity:
-    pass
+    @property
+    def extra_state_attributes(self):
+        return {}
 
 
 class HomeAssistantError(Exception):
@@ -63,6 +65,7 @@ light_module.ATTR_HS_COLOR = "hs_color"
 light_module.ColorMode = types.SimpleNamespace(HS="hs")
 light_module.LightEntity = LightEntity
 fake_modules["homeassistant.const"].STATE_ON = "on"
+fake_modules["homeassistant.const"].STATE_OFF = "off"
 fake_modules["homeassistant.exceptions"].HomeAssistantError = HomeAssistantError
 fake_modules["homeassistant.helpers.device_registry"].DeviceInfo = dict
 fake_modules["homeassistant.helpers.restore_state"].RestoreEntity = RestoreEntity
@@ -88,8 +91,80 @@ class LightTests(unittest.IsolatedAsyncioTestCase):
             await first.async_turn_on(brightness=10)
         self.assertEqual(first._attr_brightness, 100)
         with self.assertRaises(HomeAssistantError):
+            client.async_send_off = AsyncMock(
+                side_effect=protocol.PanelCommandError()
+            )
             await second.async_turn_off()
+        self.assertTrue(second._attr_is_on)
         self.assertEqual(second._attr_brightness, 200)
+
+    async def test_off_and_on_restore_last_colour_and_brightness(self):
+        client = types.SimpleNamespace(
+            async_send=AsyncMock(), async_send_off=AsyncMock()
+        )
+        panel = light.PanelLight(client, "test-device", 3)
+        await panel.async_turn_on(hs_color=(172, 100), brightness=128)
+        await panel.async_turn_off()
+
+        self.assertFalse(panel._attr_is_on)
+        self.assertEqual(panel._attr_hs_color, (172, 100))
+        self.assertEqual(panel._attr_brightness, 128)
+        self.assertEqual(
+            panel.extra_state_attributes,
+            {"hs_color": (172, 100), "brightness": 128},
+        )
+        client.async_send_off.assert_awaited_once_with(3)
+
+        await panel.async_turn_on()
+        client.async_send.assert_any_await(3, 172, 100, 128)
+        self.assertTrue(panel._attr_is_on)
+
+    async def test_restores_saved_colour_while_off_and_uses_defaults_when_missing(
+        self,
+    ):
+        client = types.SimpleNamespace(
+            async_send=AsyncMock(), async_send_off=AsyncMock()
+        )
+        restored = light.PanelLight(client, "test-device", 3)
+        restored.last_state = types.SimpleNamespace(
+            state="off", attributes={"hs_color": [210, 45], "brightness": 93}
+        )
+        await restored.async_added_to_hass()
+        self.assertFalse(restored._attr_is_on)
+        await restored.async_turn_on()
+        client.async_send.assert_awaited_once_with(3, 210, 45, 93)
+
+        fresh = light.PanelLight(client, "test-device", 4)
+        await fresh.async_turn_on()
+        client.async_send.assert_awaited_with(4, 0, 100, 255)
+
+    async def test_six_panel_power_states_are_independent(self):
+        client = types.SimpleNamespace(
+            async_send=AsyncMock(), async_send_off=AsyncMock()
+        )
+        panels = [light.PanelLight(client, "test-device", i) for i in range(1, 7)]
+        for panel in panels:
+            await panel.async_turn_on(
+                hs_color=(panel.panel * 30, 50), brightness=panel.panel * 20
+            )
+        await panels[2].async_turn_off()
+        await panels[4].async_turn_off()
+
+        self.assertEqual(
+            [panel._attr_is_on for panel in panels],
+            [True, True, False, True, False, True],
+        )
+        self.assertEqual(
+            [panel._attr_hs_color for panel in panels],
+            [(30, 50), (60, 50), (90, 50), (120, 50), (150, 50), (180, 50)],
+        )
+        self.assertEqual(
+            [panel._attr_brightness for panel in panels], [20, 40, 60, 80, 100, 120]
+        )
+        self.assertEqual(
+            [call.args for call in client.async_send_off.await_args_list],
+            [(3,), (5,)],
+        )
 
     async def test_restore_and_serialized_partial_updates(self):
         client = types.SimpleNamespace(async_send=AsyncMock())
@@ -141,10 +216,14 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
                 client.async_send(1, 0, 0, 255),
                 client.async_send(2, 0, 0, 255),
             )
+            await client.async_send_off(3)
             await client.async_close()
             with self.assertRaises(ConnectionError):
                 await client.async_send(3, 0, 0, 255)
-        self.assertEqual(device.set_value.call_count, 2)
+        self.assertEqual(device.set_value.call_count, 3)
+        device.set_value.assert_any_call(
+            61, protocol.encode_panel_off_command(3), nowait=True
+        )
         device.close.assert_called_once()
 
     async def test_cancelled_send_finishes_before_close(self):

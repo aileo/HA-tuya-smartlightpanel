@@ -6,7 +6,7 @@ import logging
 import tinytuya
 
 from .const import CONF_DEVICE_ID, CONF_LOCAL_KEY, CONF_PROTOCOL_VERSION
-from .protocol import send_panel_command
+from .protocol import send_panel_command, send_panel_off_command
 
 
 _PRIVATE_LOGGER = logging.Logger(__name__ + ".tinytuya")
@@ -61,6 +61,29 @@ class PanelCoordinator:
             job = asyncio.ensure_future(
                 self.hass.async_add_executor_job(
                     send_panel_command, self.device, panel, hue, saturation, brightness
+                )
+            )
+            try:
+                await asyncio.shield(job)
+            except asyncio.CancelledError:
+                try:
+                    await job
+                except Exception:
+                    pass
+                raise
+            finally:
+                self._last_send = loop.time()
+
+    async def async_send_off(self, panel):
+        """Rate-limit and send one panel OFF command."""
+        async with self._lock:
+            if self._closed:
+                raise ConnectionError("Integration is unloaded")
+            loop = asyncio.get_running_loop()
+            await asyncio.sleep(max(0, 0.2 - (loop.time() - self._last_send)))
+            job = asyncio.ensure_future(
+                self.hass.async_add_executor_job(
+                    send_panel_off_command, self.device, panel
                 )
             )
             try:

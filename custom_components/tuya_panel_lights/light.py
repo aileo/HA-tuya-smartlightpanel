@@ -8,7 +8,7 @@ from homeassistant.components.light import (
     ColorMode,
     LightEntity,
 )
-from homeassistant.const import STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -46,14 +46,29 @@ class PanelLight(RestoreEntity, LightEntity):
         self._attr_brightness = None
         self._command_lock = asyncio.Lock()
 
+    @property
+    def extra_state_attributes(self):
+        """Keep the last commanded colour available for restore while off."""
+        attributes = dict(super().extra_state_attributes or {})
+        if self._attr_hs_color is not None:
+            attributes[ATTR_HS_COLOR] = self._attr_hs_color
+        if self._attr_brightness is not None:
+            attributes[ATTR_BRIGHTNESS] = self._attr_brightness
+        return attributes
+
     async def async_added_to_hass(self):
         """Restore commanded values, not a physical device reading."""
         await super().async_added_to_hass()
         state = await self.async_get_last_state()
-        if state is not None and state.state == STATE_ON:
-            self._attr_is_on = True
-            self._attr_hs_color = state.attributes.get(ATTR_HS_COLOR)
-            self._attr_brightness = state.attributes.get(ATTR_BRIGHTNESS)
+        if state is not None:
+            if state.state in (STATE_ON, STATE_OFF):
+                self._attr_is_on = state.state == STATE_ON
+            hs_color = state.attributes.get(ATTR_HS_COLOR)
+            if hs_color is not None:
+                self._attr_hs_color = tuple(hs_color)
+            brightness = state.attributes.get(ATTR_BRIGHTNESS)
+            if brightness is not None:
+                self._attr_brightness = brightness
 
     async def async_turn_on(self, **kwargs):
         """Send a colour command for this panel only."""
@@ -72,5 +87,11 @@ class PanelLight(RestoreEntity, LightEntity):
             self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs):
-        """Individual panel power-off has not been established."""
-        raise HomeAssistantError("Individual panel power-off is not supported")
+        """Send an individual OFF command without changing saved colour."""
+        async with self._command_lock:
+            try:
+                await self.coordinator.async_send_off(self.panel)
+            except (PanelCommandError, ConnectionError, ValueError):
+                raise HomeAssistantError("Could not send panel command") from None
+            self._attr_is_on = False
+            self.async_write_ha_state()
