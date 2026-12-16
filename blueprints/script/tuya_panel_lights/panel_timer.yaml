@@ -2,9 +2,10 @@ blueprint:
   name: Tuya Panel Lights - Sequential timer
   description: >-
     Start all panels green, then change each panel from green to red in numeric
-    panel-index order, independent of entity names. At completion, blink each
-    panel fully off, bright red, then off in numeric-order sweeps, followed by
+    panel-index order, independent of entity names. At completion, send each
+    panel OFF, bright red ON, then OFF in numeric-order sweeps, followed by
     a final sequential shutdown. Other panels stay red until their first blink.
+    Visible panel fades may remain; transition duration is not controlled.
     Requires Tuya Panel Lights
     v1.0.0-rc1 or newer and the device's global power already on.
     Commands are intentionally sequential. Alert and shutdown

@@ -1,19 +1,19 @@
 # Tuya Panel Lights for Home Assistant
 
-## 1.0.0-rc2 preview
+## 1.0.0 stable
 
-This is an **opt-in prerelease**, not the stable 1.0.0 release. In Marketplace,
-enable the repository's **Pre-release** entity/switch to receive release
-candidates. In HACS, enable beta/prerelease versions when selecting a version.
-Install **v1.0.0-rc2**, restart Home Assistant, then import the matching blueprint.
-Existing device and entity identities are preserved on upgrade. Back up your
-configuration before trying a prerelease.
+Install **v1.0.0**, restart Home Assistant, then separately import or update the
+timer blueprint if needed. Prerelease opt-in is not required. Existing device
+and entity identities are preserved on upgrade. Back up your configuration
+before updating.
 
-The default branch may not contain the RC yet. Use the
-[tagged source and documentation](https://github.com/aileo/HA-tuya-smartlightpanel/tree/v1.0.0-rc2)
-and [release notes](https://github.com/aileo/HA-tuya-smartlightpanel/releases/tag/v1.0.0-rc2).
-Release-candidate installation and the new timer ending still need physical
-acceptance on your device; CI does not verify hardware behavior.
+This release promotes rc2 without changing its integration or timer behavior.
+See the
+[tagged source and documentation](https://github.com/aileo/HA-tuya-smartlightpanel/tree/v1.0.0)
+and [release notes](https://github.com/aileo/HA-tuya-smartlightpanel/releases/tag/v1.0.0).
+The remaining panel fade is an accepted limitation; stable status does not
+guarantee compatibility with other hardware. Marketplace installation and the
+remaining physical acceptance checks are unobserved, not verified by CI.
 
 ## This project is AI-generated.
 
@@ -48,6 +48,11 @@ panel is off and restored after restart when available. A successful local
 send does not confirm that the device applied the command. **Power on the whole
 device using its own global control before controlling a panel:** turning on a
 panel in Home Assistant does not power on the whole device.
+
+Individual ON/OFF commands can still produce a visible fade on the device.
+The integration does not control transition duration; `transition: 0` does not
+disable that fade with this implementation. The timer sends distinct OFF/ON/OFF
+commands, but does not guarantee physically instantaneous blinking.
 
 ## Installation and setup
 
@@ -155,20 +160,22 @@ a successful change reloads the same entry without replacing its entities.
 
 ## Sequential timer script blueprint
 
-[![Import timer blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Faileo%2FHA-tuya-smartlightpanel%2Fblob%2Fv1.0.0-rc2%2Fblueprints%2Fscript%2Ftuya_panel_lights%2Fpanel_timer.yaml)
+[![Import timer blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Faileo%2FHA-tuya-smartlightpanel%2Fblob%2Fv1.0.0%2Fblueprints%2Fscript%2Ftuya_panel_lights%2Fpanel_timer.yaml)
 
 The [panel timer blueprint](blueprints/script/tuya_panel_lights/panel_timer.yaml)
 provides a reusable script: all panels start green, each progresses from green
-to red, and then each panel blinks fully off/red/off in numeric-order sweeps,
-followed by a final sequential shutdown pass.
+to red, and then sends each panel OFF/red ON/OFF commands in numeric-order
+sweeps, followed by a final sequential shutdown pass. Visible panel fades may
+remain; the blueprint cannot override them.
 It requires **Tuya Panel Lights v1.0.0-rc1 or newer** and Home Assistant 2024.4 or
 newer. Power on the whole device using its global control before starting.
 The script switches off individual panels, not the device's global power.
 
-**Upgrading from rc1:** replace or re-import the timer blueprint using the import
-button above or the rc2 URL below. An existing rc1 blueprint keeps its old dim/bright
-alert until updated; installing rc2 alone does not change it. Replacing an
-imported blueprint affects all scripts based on it. The rc1 tag is unchanged.
+**Updating an existing blueprint:** use the import button above or the v1.0.0 URL
+below to replace or re-import it separately. An rc1 copy keeps its old dim/bright
+alert until updated; installing the integration alone does not change it. An
+rc2 copy already has the same timer behavior as v1.0.0. Replacing an imported
+blueprint affects all scripts based on it. Published RC tags are unchanged.
 
 ### Install and create a timer
 
@@ -179,7 +186,7 @@ does not install the example automatically.
    instance, preview and confirm the import.
 2. Alternatively, open **Settings > Automations & scenes > Blueprints > Import
    Blueprint** and paste
-   `https://github.com/aileo/HA-tuya-smartlightpanel/blob/v1.0.0-rc2/blueprints/script/tuya_panel_lights/panel_timer.yaml`.
+   `https://github.com/aileo/HA-tuya-smartlightpanel/blob/v1.0.0/blueprints/script/tuya_panel_lights/panel_timer.yaml`.
 3. Alternatively, copy that file into
    `<config>/blueprints/script/tuya_panel_lights/panel_timer.yaml`, then reload
    scripts. If it does not appear in the blueprint list, restart Home Assistant.
@@ -194,9 +201,9 @@ does not install the example automatically.
 | Red blink sweeps | 5 | 1-20 |
 | Alert phase duration | 2 seconds | 1-10 seconds |
 
-Each sweep visits every panel once in numeric order. The current panel switches
-fully off, holds for the configured interval, turns bright red (255), holds
-again, then switches off before the next panel is visited. Other panels remain
+Each sweep visits every panel once in numeric order. The current panel is sent
+an OFF command, holds for the configured interval, is sent bright red (255),
+holds again, then is sent OFF before the next panel is visited. Other panels remain
 red until their first blink; later sweeps blink against an off background.
 There is no extra hold after that final off command.
 

@@ -1,5 +1,55 @@
 # Changelog
 
+## 1.0.0
+
+Stable release promoting rc2 without changing integration or timer behavior.
+
+### Included
+
+- Reconfigure a device's IPv4 address, local key and protocol while preserving
+  existing entries and panel identities; failed validation retains settings.
+- Stable `panel_index` metadata and rename-safe timer ordering, with explicit
+  errors for missing, duplicate or unavailable panel metadata.
+- A separately imported green-to-red timer with sequential OFF/red ON/OFF
+  alert sweeps and a final sequential shutdown. Existing defaults and ranges
+  are unchanged.
+- Corrected options translations, installation guidance and automated fast,
+  real Home Assistant, metadata, hassfest and HACS checks.
+
+### Upgrade
+
+- Install `v1.0.0` from Marketplace/HACS or the tagged source and restart Home
+  Assistant. Prerelease opt-in is not required. Back up your configuration
+  before updating; existing device and entity identities are preserved.
+- Import or re-import the [v1.0.0 timer blueprint](https://github.com/aileo/HA-tuya-smartlightpanel/blob/v1.0.0/blueprints/script/tuya_panel_lights/panel_timer.yaml)
+  separately, or use the import button in the
+  [v1.0.0 README](https://github.com/aileo/HA-tuya-smartlightpanel/tree/v1.0.0#sequential-timer-script-blueprint).
+  Installing the integration does not update an imported blueprint. An rc1
+  copy keeps its dim/bright alert until replaced; rc2 already has the same
+  timer behavior as stable. Re-importing affects all scripts using that copy.
+- Home Assistant 2024.4.0 or newer is required. The blueprint's minimum
+  integration version remains rc1. Published RC releases remain unchanged.
+
+### Known limitations and acceptance
+
+- Individual colour/brightness/off on panels 1-12 is maintainer-reported
+  working. Other models/firmware and protocols 3.3/3.4 are not newly verified.
+- The maintainer accepts the remaining visible panel fade for this as-is
+  stable release. Distinct OFF/ON commands do not guarantee instantaneous
+  blinking; transition duration is not controlled and `transition: 0` does
+  not disable that fade with this implementation.
+- Commands and alert sweeps are deliberately sequential, not simultaneous.
+  Alert duration grows with panel and sweep counts, in addition to countdown
+  and command execution time.
+- State is the last issued command, not physical feedback. Global device
+  power must already be on; a successful local send does not confirm the
+  physical result.
+- Physical acceptance of reconfiguration, restart/restore, connection
+  recovery, renamed timer ordering, restart/cancellation, alert and shutdown,
+  and Marketplace installation remains unobserved in this release process.
+  Automated HA checks do not replace those checks; stable publication is the
+  maintainer's explicit as-is release decision.
+
 ## 1.0.0-rc2
 
 An opt-in release candidate; not the final stable 1.0.0 release.
