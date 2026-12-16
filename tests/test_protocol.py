@@ -1,0 +1,76 @@
+"""Hardware-independent tests of panel commands."""
+
+import base64
+import importlib.util
+from pathlib import Path
+import unittest
+from unittest.mock import Mock
+
+spec = importlib.util.spec_from_file_location(
+    "panel_protocol",
+    Path(__file__).parents[1] / "custom_components/tuya_panel_lights/protocol.py",
+)
+protocol = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(protocol)
+
+
+class ProtocolTests(unittest.TestCase):
+    def test_confirmed_physical_device_payload(self):
+        expected = "AAEADAEArAPoA+iBAQ=="
+        payload = protocol.encode_panel_command(1, 172, 100, 255)
+        self.assertEqual(payload, expected)
+        self.assertEqual(
+            base64.b64decode(payload),
+            bytes.fromhex("00 01 00 0c 01 00 ac 03 e8 03 e8 81 01"),
+        )
+
+        device = Mock()
+        device.set_value.return_value = None
+        protocol.send_panel_command(device, 1, 172, 100, 255)
+        device.set_value.assert_called_once_with(61, expected, nowait=True)
+
+    def test_payload_and_conversion(self):
+        payload = protocol.encode_panel_command(3, 180, 50, 128)
+        self.assertEqual(
+            base64.b64decode(payload),
+            bytes.fromhex("00 01 00 0c 01 00 b4 01 f4 01 f6 81 03"),
+        )
+        self.assertEqual(
+            base64.b64decode(protocol.encode_panel_command(1, 360, 100, 255)),
+            bytes.fromhex("00 01 00 0c 01 01 68 03 e8 03 e8 81 01"),
+        )
+
+    def test_panel_mapping(self):
+        for panel in range(1, 7):
+            with self.subTest(panel=panel):
+                self.assertEqual(
+                    base64.b64decode(protocol.encode_panel_command(panel, 0, 0, 0))[-1],
+                    panel,
+                )
+
+    def test_invalid_values(self):
+        for args in (
+            (0, 0, 0, 0), (7, 0, 0, 0), (True, 0, 0, 0),
+            (1, -1, 0, 0), (1, 361, 0, 0), (1, 0, 101, 0),
+            (1, 0, 0, 256), (1, float("nan"), 0, 0), (1, 0, "0", 0),
+        ):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                protocol.encode_panel_command(*args)
+
+    def test_send_and_errors(self):
+        device = Mock()
+        device.set_value.return_value = None
+        protocol.send_panel_command(device, 2, 0, 100, 255)
+        device.set_value.assert_called_once_with(
+            61, protocol.encode_panel_command(2, 0, 100, 255), nowait=True
+        )
+        device.set_value.return_value = {"Error": "unavailable"}
+        with self.assertRaises(protocol.PanelCommandError):
+            protocol.send_panel_command(device, 2, 0, 100, 255)
+        device.set_value.side_effect = TimeoutError()
+        with self.assertRaises(protocol.PanelCommandError):
+            protocol.send_panel_command(device, 2, 0, 100, 255)
+
+
+if __name__ == "__main__":
+    unittest.main()
