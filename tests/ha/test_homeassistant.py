@@ -1,6 +1,7 @@
 """Exercise setup, lifecycle and the blueprint in HA, not fake HA classes."""
 
 from datetime import timedelta
+from importlib.util import find_spec
 from pathlib import Path
 import shutil
 
@@ -13,11 +14,19 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import (
-    MockConfigEntry,
-    async_fire_time_changed,
-    mock_restore_cache,
-)
+
+if find_spec("pytest_homeassistant") is not None:
+    from pytest_homeassistant.common import (
+        MockConfigEntry,
+        async_fire_time_changed,
+        mock_restore_cache,
+    )
+else:
+    from pytest_homeassistant_custom_component.common import (
+        MockConfigEntry,
+        async_fire_time_changed,
+        mock_restore_cache,
+    )
 
 from custom_components.tuya_panel_lights.protocol import PanelCommandError
 

@@ -51,19 +51,19 @@ Real HA checks run on Linux, separately from the stub-based tests:
 # Python 3.12, advertised minimum HA 2024.4.0
 python -m pip install uv
 uv pip install --system -r tests/ha/requirements-minimum.txt --override tests/ha/overrides-minimum.txt
-python -c "import homeassistant, pytest; raise SystemExit(pytest.main(['-v']))"
+python -c "import homeassistant, pytest; raise SystemExit(pytest.main(['-v', '--timeout=60']))"
 
 # In a separate Python 3.14 environment, HA 2026.12.2
 python -m pip install uv
-python tests/ha/install_current.py
-python -c "import homeassistant, pytest; raise SystemExit(pytest.main(['-v']))"
+uv pip install --system -r tests/ha/requirements-current.txt
+python -c "import homeassistant, pytest; raise SystemExit(pytest.main(['-v', '--timeout=60']))"
 ```
 
-The published fixture package targets an older HA and cannot safely be combined
-with current HA by overriding its dependency. `install_current.py` uses a pinned
-upstream generator and the exact HA tag in `requirements-current.txt` to build
-matching fixtures and dependencies. Its temporary checkouts are removed after
-installation. The minimum overrides replace a removed development-linter pin
+Current HA uses the official `pytest-homeassistant` package, pinned to the same
+HA release. Minimum-version tests use the historical
+`pytest-homeassistant-custom-component` package. Never install both in the same
+environment or override a fixture's HA pin with an incompatible release.
+The minimum overrides replace a removed development-linter pin
 and bound an incompatible transitive ACME dependency without changing HA
 2024.4.0. Import HA before
 pytest so current HA can establish its HTTPX alias before plugins load.

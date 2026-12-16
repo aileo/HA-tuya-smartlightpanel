@@ -22,6 +22,7 @@ jobs:
 
   home-assistant:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -40,9 +41,9 @@ jobs:
       - if: matrix.target == 'minimum'
         run: uv pip install --system -r tests/ha/requirements-minimum.txt --override tests/ha/overrides-minimum.txt
       - if: matrix.target == 'current'
-        run: python tests/ha/install_current.py
+        run: uv pip install --system -r tests/ha/requirements-current.txt
       # Current HA must establish its httpx alias before pytest loads plugins.
-      - run: python -c "import homeassistant, pytest; raise SystemExit(pytest.main(['-v']))"
+      - run: python -c "import homeassistant, pytest; raise SystemExit(pytest.main(['-v', '--timeout=60']))"
 
   hassfest:
     runs-on: ubuntu-latest
