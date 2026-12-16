@@ -1,6 +1,7 @@
 """Serialize local commands without blocking the Home Assistant event loop."""
 
 import asyncio
+import logging
 
 import tinytuya
 
@@ -8,9 +9,20 @@ from .const import CONF_DEVICE_ID, CONF_LOCAL_KEY, CONF_PROTOCOL_VERSION
 from .protocol import send_panel_command
 
 
+_PRIVATE_LOGGER = logging.Logger(__name__ + ".tinytuya")
+_PRIVATE_LOGGER.disabled = True
+
+
+class PanelDevice(tinytuya.OutletDevice):
+    """Prevent TinyTuya debug messages from exposing local credentials."""
+
+    def _device_logger(self, logger):
+        return _PRIVATE_LOGGER
+
+
 def create_device(data):
     """Create a nonpersistent TinyTuya client."""
-    device = tinytuya.OutletDevice(
+    device = PanelDevice(
         data[CONF_DEVICE_ID], data["host"], data[CONF_LOCAL_KEY],
         connection_timeout=5, connection_retry_limit=1, connection_retry_delay=1,
     )
@@ -46,10 +58,19 @@ class PanelCoordinator:
                 raise ConnectionError("Integration is unloaded")
             loop = asyncio.get_running_loop()
             await asyncio.sleep(max(0, 0.2 - (loop.time() - self._last_send)))
-            try:
-                await self.hass.async_add_executor_job(
+            job = asyncio.ensure_future(
+                self.hass.async_add_executor_job(
                     send_panel_command, self.device, panel, hue, saturation, brightness
                 )
+            )
+            try:
+                await asyncio.shield(job)
+            except asyncio.CancelledError:
+                try:
+                    await job
+                except Exception:
+                    pass
+                raise
             finally:
                 self._last_send = loop.time()
 

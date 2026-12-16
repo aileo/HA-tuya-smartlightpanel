@@ -34,7 +34,7 @@ class TuyaPanelLightsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if address.version != 4:
                     raise ValueError
                 if not user_input[CONF_DEVICE_ID] or len(
-                    user_input[CONF_LOCAL_KEY].encode("utf-8")
+                    user_input[CONF_LOCAL_KEY].encode("latin-1")
                 ) != 16:
                     raise ValueError
             except ValueError:

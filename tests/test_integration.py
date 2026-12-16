@@ -2,8 +2,10 @@
 
 import asyncio
 import importlib.util
+import logging
 from pathlib import Path
 import sys
+import threading
 import types
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -105,6 +107,13 @@ class LightTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ConnectionTests(unittest.IsolatedAsyncioTestCase):
+    def test_device_debug_logging_is_disabled(self):
+        device = coordinator.PanelDevice("test-device", "localhost", "x" * 16)
+        try:
+            self.assertFalse(device._log.isEnabledFor(logging.DEBUG))
+        finally:
+            device.close()
+
     def test_validation_closes_connection(self):
         device = Mock()
         device.status.return_value = {"dps": {}}
@@ -136,6 +145,35 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ConnectionError):
                 await client.async_send(3, 0, 0, 255)
         self.assertEqual(device.set_value.call_count, 2)
+        device.close.assert_called_once()
+
+    async def test_cancelled_send_finishes_before_close(self):
+        started = threading.Event()
+        release = threading.Event()
+        device = Mock()
+
+        def send(*args, **kwargs):
+            started.set()
+            release.wait(5)
+
+        device.set_value.side_effect = send
+
+        class Hass:
+            async def async_add_executor_job(self, func, *args):
+                return await asyncio.to_thread(func, *args)
+
+        with patch.object(coordinator, "create_device", return_value=device):
+            client = coordinator.PanelCoordinator(Hass(), {})
+            sending = asyncio.create_task(client.async_send(1, 0, 0, 255))
+            self.assertTrue(await asyncio.to_thread(started.wait, 5))
+            sending.cancel()
+            closing = asyncio.create_task(client.async_close())
+            await asyncio.sleep(0.01)
+            device.close.assert_not_called()
+            release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await sending
+            await closing
         device.close.assert_called_once()
 
 
