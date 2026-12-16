@@ -11,13 +11,15 @@ assumptions. Review the code and test compatibility before relying on it.
 ## Compatibility and limitations
 
 This custom integration is independent of the official Home Assistant Tuya
-integration. It targets a Tuya Smart Panel Lights device with six panels and a
-local RAW datapoint 61, tested at the protocol level with Tuya 3.5. Other
-devices, firmware versions, panel counts and protocol versions may not work.
+integration. It targets a Tuya Smart Panel Lights device with a local RAW
+datapoint 61, tested at the protocol level with six panels and Tuya 3.5.
+The configured panel count can be 1–12, but other panel counts, devices,
+firmware versions and protocol versions may not work.
 Home Assistant 2024.4 or newer is required. TinyTuya 1.22.0 is installed by
 Home Assistant.
 
-The integration creates six colour and brightness controls. Their states are
+The integration creates one colour and brightness control per configured
+panel, defaulting to six. Their states are
 the **last commands sent**, not readings of actual panel state; they are
 restored after restart when available. External controls, global power and
 mode changes may make these states inaccurate. Until the first command or a
@@ -27,8 +29,10 @@ Individual panel on/off has not been verified. A colour command is displayed
 as on after sending, but this does not verify physical power. Turning off an
 individual panel is deliberately unsupported and raises an error, including
 when Home Assistant translates zero brightness into an off command. Use the
-device's own global control to turn it off. A successful local send does not
-confirm that the device applied the command.
+device's own global control to turn it off. **Power on the whole device using
+its own global control before controlling a panel:** turning on a panel in
+Home Assistant does not power on the whole device. A successful local send
+does not confirm that the device applied the command.
 
 ## Installation and setup
 
@@ -38,9 +42,9 @@ or manual installation. You do not need to use more than one method.
 ### Before you start
 
 1. Confirm that your Home Assistant version is 2024.4 or newer.
-2. Confirm that your device is a six-panel Tuya Smart Panel Lights device that
-   supports local control through RAW datapoint 61. This integration is not
-   confirmed to work with other models or firmware.
+2. Confirm that your Tuya Smart Panel Lights device supports local control
+   through RAW datapoint 61. Only a six-panel device has been tested; other
+   panel counts, models or firmware are not confirmed to work.
 3. Make sure the device is powered on and that Home Assistant can reach it over
    your network. Local communication was tested on TCP port 6668; network
    firewalls or isolation settings may prevent the connection.
@@ -105,23 +109,29 @@ controls differ.
    share it in issues, logs, screenshots, or network captures.
 2. In Home Assistant, open **Settings â†’ Devices & services â†’ Add integration**.
    Search for and select **Tuya Panel Lights**.
-3. Enter the device ID, its current IPv4 address, the local key, and a protocol
-   version. The local key must be 16 bytes. Protocol version **3.5** is the
+3. Enter the device ID, its current IPv4 address, the local key, a protocol
+   version, and the number of panels (1–12, default 6). The local key must be
+   16 bytes. Protocol version **3.5** is the
    default and the version tested with this hardware; **3.3** and **3.4** are
    available but have not been verified for it.
 4. Submit the form. Setup attempts a local connection and requires a valid
    status response before saving the configuration. If setup fails, see
    [Troubleshooting and compatibility reports](#troubleshooting-and-compatibility-reports)
    before retrying.
-5. After setup, confirm that six panel light entities are available. Test one
-   panel at a time and verify the physical result. A successful send is not
-   confirmation that the device applied the command; individual panel state
-   and on/off are not supported.
+5. After setup, confirm that the configured panel light entities are available.
+   Test one panel at a time and verify the physical result. A successful send
+   is not confirmation that the device applied the command; individual panel
+   state and on/off are not supported.
 
 TinyTuya is installed by Home Assistant; do not install it separately for this
 integration. The local key is stored in the Home Assistant config entry. Protect
 your Home Assistant storage and backups. No YAML or source-code edits are
 required for configuration.
+
+To change the panel count later, open the integration in **Settings → Devices
+& services**, select **Configure**, and enter the new count. Reducing the
+count removes the excess panel entities from the entity registry; increasing
+it adds them again. Existing installations default to six panels.
 
 ## Protocol notes
 
@@ -134,7 +144,8 @@ global datapoint.
 
 The current payload interpretation uses five leading bytes `00 01 00 0c 01`,
 then big-endian unsigned 16-bit hue, saturation and brightness, then `81` and
-the panel index (1â€“6). Paint mode `01`, gradient flag `00`, the constant `0c`,
+the panel index (1–12; only 1–6 tested). Paint mode `01`, gradient flag `00`,
+the constant `0c`,
 segment flag `01` and marker `81` are observed values. The first byte `00` is
 an assumption: its value and meaning are not established by the available
 protocol description. The exact meanings of undocumented fields remain
@@ -149,7 +160,8 @@ unknown fields or read individual states from standard datapoints.
    on. Record its global mode using its normal controls, without sharing
    credentials or network details.
 2. Configure the integration, then change the hue, saturation and brightness of
-   one panel. Verify visually that only that panel changes. Repeat for all six.
+   one panel. Verify visually that only that panel changes. Repeat for all
+   configured panels.
 3. Check behavior in different global modes using the normal device controls;
    the integration itself never switches modes. Report whether colour mode was
    necessary, without assuming that it is.
@@ -167,7 +179,7 @@ unknown fields or read individual states from standard datapoints.
 - **Command succeeds but nothing changes:** Check global power and mode using
   the device's normal controls. The device does not acknowledge the panel
   command, and compatibility or the mode requirement may differ.
-- **Panel order differs:** The mapping is fixed to indices 1â€“6; physical layout
+- **Panel order differs:** The mapping uses indices 1–12; physical layout
   and numbering may vary by device.
 - **Displayed state differs:** This is expected after an external or global
   change; individual panel state cannot currently be read.
@@ -179,7 +191,7 @@ captures.
 
 ## Development
 
-Install TinyTuya 1.22.0 in a Python environment, then run
+Install TinyTuya 1.22.0 and voluptuous in a Python environment, then run
 `python -m unittest discover -s tests -v`. The tests use simulated devices and
 do not establish physical-device compatibility.
 

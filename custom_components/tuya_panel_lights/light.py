@@ -10,18 +10,38 @@ from homeassistant.components.light import (
 )
 from homeassistant.const import STATE_ON
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import CONF_DEVICE_ID, DOMAIN, PANEL_COUNT
+from .const import (
+    CONF_DEVICE_ID,
+    CONF_PANEL_COUNT,
+    DEFAULT_PANEL_COUNT,
+    DOMAIN,
+    MAX_PANEL_COUNT,
+)
 from .protocol import PanelCommandError
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    """Add one light for each supported panel."""
+    """Add one light for each configured panel."""
+    device_id = entry.data[CONF_DEVICE_ID]
+    count = entry.options.get(
+        CONF_PANEL_COUNT, entry.data.get(CONF_PANEL_COUNT, DEFAULT_PANEL_COUNT)
+    )
+    registry = er.async_get(hass)
+    for panel in range(count + 1, MAX_PANEL_COUNT + 1):
+        entity_id = registry.async_get_entity_id(
+            "light", DOMAIN, f"{device_id}_panel_{panel}"
+        )
+        if entity_id is not None:
+            registered = registry.async_get(entity_id)
+            if registered is not None and registered.config_entry_id == entry.entry_id:
+                registry.async_remove(entity_id)
     async_add_entities(
-        PanelLight(entry.runtime_data, entry.data[CONF_DEVICE_ID], panel)
-        for panel in range(1, PANEL_COUNT + 1)
+        PanelLight(entry.runtime_data, device_id, panel)
+        for panel in range(1, count + 1)
     )
 
 

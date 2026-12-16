@@ -3,13 +3,16 @@
 import base64
 import importlib.util
 from pathlib import Path
+import sys
+import types
 import unittest
 from unittest.mock import Mock
 
-spec = importlib.util.spec_from_file_location(
-    "panel_protocol",
-    Path(__file__).parents[1] / "custom_components/tuya_panel_lights/protocol.py",
-)
+root = Path(__file__).parents[1] / "custom_components/tuya_panel_lights"
+package = types.ModuleType("protocol_test")
+package.__path__ = [str(root)]
+sys.modules[package.__name__] = package
+spec = importlib.util.spec_from_file_location("protocol_test.protocol", root / "protocol.py")
 protocol = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(protocol)
 
@@ -41,7 +44,7 @@ class ProtocolTests(unittest.TestCase):
         )
 
     def test_panel_mapping(self):
-        for panel in range(1, 7):
+        for panel in range(1, 13):
             with self.subTest(panel=panel):
                 self.assertEqual(
                     base64.b64decode(protocol.encode_panel_command(panel, 0, 0, 0))[-1],
@@ -50,7 +53,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_invalid_values(self):
         for args in (
-            (0, 0, 0, 0), (7, 0, 0, 0), (True, 0, 0, 0),
+            (0, 0, 0, 0), (13, 0, 0, 0), (True, 0, 0, 0),
             (1, -1, 0, 0), (1, 361, 0, 0), (1, 0, 101, 0),
             (1, 0, 0, 256), (1, float("nan"), 0, 0), (1, 0, "0", 0),
         ):

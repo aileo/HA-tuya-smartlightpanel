@@ -4,6 +4,8 @@ import base64
 import math
 import struct
 
+from .const import MAX_PANEL_COUNT
+
 
 class PanelCommandError(Exception):
     """A panel command could not be sent."""
@@ -19,8 +21,12 @@ def _number(value, minimum, maximum, name):
 
 def encode_panel_command(panel, hue, saturation, brightness):
     """Encode HA hue, saturation percentage, and brightness (0–255)."""
-    if isinstance(panel, bool) or not isinstance(panel, int) or not 1 <= panel <= 6:
-        raise ValueError("panel must be an integer between 1 and 6")
+    if (
+        isinstance(panel, bool)
+        or not isinstance(panel, int)
+        or not 1 <= panel <= MAX_PANEL_COUNT
+    ):
+        raise ValueError(f"panel must be an integer between 1 and {MAX_PANEL_COUNT}")
     hue = _number(hue, 0, 360, "hue")
     saturation = _number(saturation, 0, 100, "saturation")
     brightness = _number(brightness, 0, 255, "brightness")
