@@ -30,35 +30,98 @@ when Home Assistant translates zero brightness into an off command. Use the
 device's own global control to turn it off. A successful local send does not
 confirm that the device applied the command.
 
-## Installation
+## Installation and setup
 
-### HACS
+Follow the steps in order. Choose one installation method: Marketplace, HACS,
+or manual installation. You do not need to use more than one method.
 
-1. In HACS, add `https://github.com/aileo/HA-tuya-smartlightpanel` as a
-   custom repository of type **Integration**.
-2. Install **Tuya Panel Lights** and restart Home Assistant.
+### Before you start
 
-### Manual
+1. Confirm that your Home Assistant version is 2024.4 or newer.
+2. Confirm that your device is a six-panel Tuya Smart Panel Lights device that
+   supports local control through RAW datapoint 61. This integration is not
+   confirmed to work with other models or firmware.
+3. Make sure the device is powered on and that Home Assistant can reach it over
+   your network. Local communication was tested on TCP port 6668; network
+   firewalls or isolation settings may prevent the connection.
+4. Have administrator access to Home Assistant. For manual installation, also
+   arrange a way to access the Home Assistant configuration directory and
+   restart Home Assistant.
 
-1. Copy `custom_components/tuya_panel_lights` into your Home Assistant
-   configuration directory's `custom_components` directory.
-2. Restart Home Assistant.
+### Install from Marketplace (Home Assistant 2026.11 or newer)
 
-## Credentials and configuration
+Home Assistant 2026.11 and newer includes Marketplace, which replaces the
+separately installed HACS integration.
 
-Obtain your device's Tuya device ID and local key using a method appropriate
-to your device and account. For example, consult the
-[TinyTuya documentation](https://github.com/jasonacox/tinytuya#setup-wizard---getting-local-keys)
-on obtaining local keys through the Tuya developer platform. Find the device's
-current IPv4 address in your router or DHCP server. The local key is a
-sensitive credential; do not share it in issues, logs, screenshots or backups.
+1. In Home Assistant, open **Settings â†’ Marketplace**.
+2. Select **Add from link** and enter
+   `https://github.com/aileo/HA-tuya-smartlightpanel`, then select **Add**.
+   If Home Assistant asks for the content type, select **Integration**.
+3. Open the **Tuya Panel Lights** repository page and select **Install**.
+   Confirm the installation in the dialog.
+4. Follow any restart prompt or repair shown by Home Assistant before setting
+   up the integration.
 
-In Home Assistant, go to **Settings → Devices & services → Add integration**,
-choose **Tuya Panel Lights**, and enter the device ID, IPv4 address, 16-byte
-local key and protocol version. The default is 3.5; 3.3 and 3.4 are offered
-but have not been verified for this hardware. Setup checks for a valid local
-status response. The key is stored in the Home Assistant config entry; protect
-your Home Assistant storage and backups. No source edits are needed.
+See the [Home Assistant Marketplace documentation](https://www.home-assistant.io/integrations/marketplace/)
+for current interface details and custom-repository requirements.
+
+### Install from HACS (Home Assistant 2026.10 or older)
+
+HACS must already be installed and configured. If it is not, first follow the
+[official HACS installation instructions](https://www.hacs.xyz/docs/use/download/download/)
+for your Home Assistant installation type, then complete its setup and restart
+Home Assistant as those instructions require.
+
+1. Open **HACS** and select its three-dot menu.
+2. Select **Custom repositories**.
+3. Enter `https://github.com/aileo/HA-tuya-smartlightpanel` and choose
+   **Integration** as the repository category.
+4. Select **Add**, find **Tuya Panel Lights** in HACS, and install it.
+5. Restart Home Assistant before adding the integration.
+
+HACS interface labels may vary by version. See the [HACS custom repositories
+instructions](https://www.hacs.xyz/docs/faq/custom_repositories/) if the
+controls differ.
+
+### Install manually (any supported Home Assistant version)
+
+1. Find your Home Assistant configuration directory. Its location and file
+   access method depend on how Home Assistant was installed; follow the
+   [Home Assistant configuration-directory instructions](https://www.home-assistant.io/docs/configuration/)
+   rather than assuming a particular path.
+2. In that directory, create `custom_components` if it does not already exist.
+3. Copy the repository's entire `custom_components/tuya_panel_lights` folder
+   into `custom_components`. The resulting path must be
+   `<Home Assistant configuration directory>/custom_components/tuya_panel_lights/manifest.json`.
+   Do not add an extra nested `tuya_panel_lights` folder.
+4. Restart Home Assistant.
+
+### Add and configure the integration
+
+1. Obtain the device ID, current IPv4 address, and local key for your device.
+   The [TinyTuya local-key guide](https://github.com/jasonacox/tinytuya#setup-wizard---getting-local-keys)
+   describes one method; the exact process depends on your Tuya account and
+   device. The local key is a credential. Do not put it in source files or
+   share it in issues, logs, screenshots, or network captures.
+2. In Home Assistant, open **Settings â†’ Devices & services â†’ Add integration**.
+   Search for and select **Tuya Panel Lights**.
+3. Enter the device ID, its current IPv4 address, the local key, and a protocol
+   version. The local key must be 16 bytes. Protocol version **3.5** is the
+   default and the version tested with this hardware; **3.3** and **3.4** are
+   available but have not been verified for it.
+4. Submit the form. Setup attempts a local connection and requires a valid
+   status response before saving the configuration. If setup fails, see
+   [Troubleshooting and compatibility reports](#troubleshooting-and-compatibility-reports)
+   before retrying.
+5. After setup, confirm that six panel light entities are available. Test one
+   panel at a time and verify the physical result. A successful send is not
+   confirmation that the device applied the command; individual panel state
+   and on/off are not supported.
+
+TinyTuya is installed by Home Assistant; do not install it separately for this
+integration. The local key is stored in the Home Assistant config entry. Protect
+your Home Assistant storage and backups. No YAML or source-code edits are
+required for configuration.
 
 ## Protocol notes
 
@@ -71,12 +134,12 @@ global datapoint.
 
 The current payload interpretation uses five leading bytes `00 01 00 0c 01`,
 then big-endian unsigned 16-bit hue, saturation and brightness, then `81` and
-the panel index (1–6). Paint mode `01`, gradient flag `00`, the constant `0c`,
+the panel index (1â€“6). Paint mode `01`, gradient flag `00`, the constant `0c`,
 segment flag `01` and marker `81` are observed values. The first byte `00` is
 an assumption: its value and meaning are not established by the available
 protocol description. The exact meanings of undocumented fields remain
-unknown. Hue is assumed to be 0–360; saturation and brightness use 0–1000.
-Home Assistant saturation (0–100) and brightness (0–255) are scaled and rounded
+unknown. Hue is assumed to be 0â€“360; saturation and brightness use 0â€“1000.
+Home Assistant saturation (0â€“100) and brightness (0â€“255) are scaled and rounded
 to the device range. The integration does not infer extra semantics from the
 unknown fields or read individual states from standard datapoints.
 
@@ -104,7 +167,7 @@ unknown fields or read individual states from standard datapoints.
 - **Command succeeds but nothing changes:** Check global power and mode using
   the device's normal controls. The device does not acknowledge the panel
   command, and compatibility or the mode requirement may differ.
-- **Panel order differs:** The mapping is fixed to indices 1–6; physical layout
+- **Panel order differs:** The mapping is fixed to indices 1â€“6; physical layout
   and numbering may vary by device.
 - **Displayed state differs:** This is expected after an external or global
   change; individual panel state cannot currently be read.
