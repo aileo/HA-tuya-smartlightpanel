@@ -1,2 +1,4 @@
 # The historical fixture pins a removed development build of this unused linter.
 mypy-dev==2.5.0a1
+# ACME 2.x predates the removal of ComparableX509 in josepy 2.
+josepy==1.14.0

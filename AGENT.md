@@ -55,14 +55,17 @@ python -c "import homeassistant, pytest; raise SystemExit(pytest.main(['-v']))"
 
 # In a separate Python 3.14 environment, HA 2026.12.2
 python -m pip install uv
-uv pip install --system -r tests/ha/requirements-current.txt --override tests/ha/overrides-current.txt
+python tests/ha/install_current.py
 python -c "import homeassistant, pytest; raise SystemExit(pytest.main(['-v']))"
 ```
 
-The current fixture package pins an older HA. The explicit current overrides
-exercise the newer HA and its required SQLAlchemy, rather than quietly testing
-the fixture's older pin. The minimum override replaces a removed, unused
-development-linter dependency without changing HA 2024.4.0. Import HA before
+The published fixture package targets an older HA and cannot safely be combined
+with current HA by overriding its dependency. `install_current.py` uses a pinned
+upstream generator and the exact HA tag in `requirements-current.txt` to build
+matching fixtures and dependencies. Its temporary checkouts are removed after
+installation. The minimum overrides replace a removed development-linter pin
+and bound an incompatible transitive ACME dependency without changing HA
+2024.4.0. Import HA before
 pytest so current HA can establish its HTTPX alias before plugins load.
 Review these pins and actual CI results when changing
 the supported HA range. Keep `hacs.json`, blueprint minimum and README consistent.

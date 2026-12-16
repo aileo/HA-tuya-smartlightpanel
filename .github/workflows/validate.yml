@@ -40,7 +40,7 @@ jobs:
       - if: matrix.target == 'minimum'
         run: uv pip install --system -r tests/ha/requirements-minimum.txt --override tests/ha/overrides-minimum.txt
       - if: matrix.target == 'current'
-        run: uv pip install --system -r tests/ha/requirements-current.txt --override tests/ha/overrides-current.txt
+        run: python tests/ha/install_current.py
       # Current HA must establish its httpx alias before pytest loads plugins.
       - run: python -c "import homeassistant, pytest; raise SystemExit(pytest.main(['-v']))"
 
