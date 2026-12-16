@@ -215,7 +215,9 @@ async def test_blueprint_restart_stop_and_service_error(hass, freezer, device_bo
     await hass.services.async_call(
         "script", "turn_off", {"entity_id": "script.panel_timer"}, blocking=True
     )
-    await asyncio.gather(*runs)
+    for run in runs:
+        with pytest.raises(asyncio.CancelledError):
+            await run
     calls = device_boundary[1].await_count
     await tick(hass, freezer, 120)
     await hass.async_block_till_done()
