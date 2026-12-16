@@ -10,7 +10,7 @@ import pytest
 
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import STATE_OFF
-from homeassistant.core import State
+from homeassistant.core import State, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -90,7 +90,24 @@ async def setup_timer(hass):
 async def tick(hass, freezer, seconds):
     freezer.tick(timedelta(seconds=seconds))
     async_fire_time_changed(hass, dt_util.utcnow())
-    await hass.async_block_till_done()
+    await asyncio.sleep(0)
+
+
+def watch_timer_delays(hass):
+    script = hass.data["script"].get_entity("script.panel_timer").script
+    listener = script.change_listener
+    delays = asyncio.Queue()
+
+    @callback
+    def changed():
+        listener()
+        if script.is_running and (script.last_action or "").startswith("delay "):
+            delays.put_nowait(script.last_action)
+
+    # Delayed repeat subscripts stay tracked; draining all HA tasks would wait
+    # for the entire countdown instead of letting the test advance time.
+    script.change_listener = changed
+    return delays
 
 
 def start_timer(hass):
@@ -172,10 +189,12 @@ async def test_blueprint_renamed_order_alert_and_shutdown(hass, freezer, device_
     registry.async_update_entity(panel_entity(hass, 2), new_entity_id="light.accent")
     await hass.async_block_till_done()
     await setup_timer(hass)
+    delays = watch_timer_delays(hass)
     timer = start_timer(hass)
-    await hass.async_block_till_done()
+    await delays.get()
     await tick(hass, freezer, 61)
-    for _ in range(5):
+    for _ in range(3):
+        await delays.get()
         await tick(hass, freezer, 1)
     await timer
     assert [call.args[0] for call in device_boundary[2].await_args_list] == [1, 2]
@@ -187,10 +206,11 @@ async def test_blueprint_renamed_order_alert_and_shutdown(hass, freezer, device_
 async def test_blueprint_restart_stop_and_service_error(hass, freezer, device_boundary):
     await setup_entry(hass)
     await setup_timer(hass)
+    delays = watch_timer_delays(hass)
     runs = []
     for _ in range(2):
         runs.append(start_timer(hass))
-        await hass.async_block_till_done()
+        await delays.get()
     assert hass.states.get("script.panel_timer").state == "on"
     await hass.services.async_call(
         "script", "turn_off", {"entity_id": "script.panel_timer"}, blocking=True
@@ -198,6 +218,7 @@ async def test_blueprint_restart_stop_and_service_error(hass, freezer, device_bo
     await asyncio.gather(*runs)
     calls = device_boundary[1].await_count
     await tick(hass, freezer, 120)
+    await hass.async_block_till_done()
     assert device_boundary[1].await_count == calls
     assert device_boundary[2].await_count == 0
     device_boundary[1].side_effect = PanelCommandError()
