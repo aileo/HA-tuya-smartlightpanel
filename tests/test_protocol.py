@@ -15,6 +15,20 @@ spec.loader.exec_module(protocol)
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_confirmed_physical_device_payload(self):
+        expected = "AAEADAEArAPoA+iBAQ=="
+        payload = protocol.encode_panel_command(1, 172, 100, 255)
+        self.assertEqual(payload, expected)
+        self.assertEqual(
+            base64.b64decode(payload),
+            bytes.fromhex("00 01 00 0c 01 00 ac 03 e8 03 e8 81 01"),
+        )
+
+        device = Mock()
+        device.set_value.return_value = None
+        protocol.send_panel_command(device, 1, 172, 100, 255)
+        device.set_value.assert_called_once_with(61, expected, nowait=True)
+
     def test_payload_and_conversion(self):
         payload = protocol.encode_panel_command(3, 180, 50, 128)
         self.assertEqual(
