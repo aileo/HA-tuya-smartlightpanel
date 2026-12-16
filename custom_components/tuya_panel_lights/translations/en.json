@@ -1,0 +1,23 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Tuya Panel Lights",
+        "description": "Enter the local credentials for your compatible device.",
+        "data": {
+          "device_id": "Tuya device ID",
+          "host": "Device IPv4 address",
+          "local_key": "Local key",
+          "protocol_version": "Tuya protocol version"
+        }
+      }
+    },
+    "error": {
+      "invalid_input": "Enter a device ID, a valid IPv4 address, and a 16-byte local key.",
+      "cannot_connect": "Could not connect or read device status. Check the credentials, protocol version, and network."
+    },
+    "abort": {
+      "already_configured": "This device is already configured."
+    }
+  }
+}

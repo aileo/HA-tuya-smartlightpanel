@@ -1,0 +1,143 @@
+"""Tests for state and connection behavior without Home Assistant or hardware."""
+
+import asyncio
+import importlib.util
+from pathlib import Path
+import sys
+import types
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+ROOT = Path(__file__).parents[1] / "custom_components/tuya_panel_lights"
+PACKAGE = "panel_test"
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(f"{PACKAGE}.{name}", ROOT / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+package = types.ModuleType(PACKAGE)
+package.__path__ = [str(ROOT)]
+sys.modules[PACKAGE] = package
+const = load("const")
+protocol = load("protocol")
+
+
+class RestoreEntity:
+    async def async_added_to_hass(self):
+        pass
+
+    async def async_get_last_state(self):
+        return getattr(self, "last_state", None)
+
+    def async_write_ha_state(self):
+        pass
+
+
+class LightEntity:
+    pass
+
+
+class HomeAssistantError(Exception):
+    pass
+
+
+fake_modules = {
+    name: types.ModuleType(name)
+    for name in (
+        "homeassistant", "homeassistant.components",
+        "homeassistant.components.light", "homeassistant.const",
+        "homeassistant.exceptions", "homeassistant.helpers",
+        "homeassistant.helpers.device_registry", "homeassistant.helpers.restore_state",
+    )
+}
+light_module = fake_modules["homeassistant.components.light"]
+light_module.ATTR_BRIGHTNESS = "brightness"
+light_module.ATTR_HS_COLOR = "hs_color"
+light_module.ColorMode = types.SimpleNamespace(HS="hs")
+light_module.LightEntity = LightEntity
+fake_modules["homeassistant.const"].STATE_ON = "on"
+fake_modules["homeassistant.exceptions"].HomeAssistantError = HomeAssistantError
+fake_modules["homeassistant.helpers.device_registry"].DeviceInfo = dict
+fake_modules["homeassistant.helpers.restore_state"].RestoreEntity = RestoreEntity
+with patch.dict(sys.modules, fake_modules):
+    light = load("light")
+coordinator = load("coordinator")
+
+
+class LightTests(unittest.IsolatedAsyncioTestCase):
+    async def test_independent_states_and_failed_command(self):
+        client = types.SimpleNamespace(async_send=AsyncMock())
+        first = light.PanelLight(client, "test-device", 1)
+        second = light.PanelLight(client, "test-device", 2)
+        await first.async_turn_on(hs_color=(120, 50), brightness=100)
+        await second.async_turn_on(hs_color=(240, 80), brightness=200)
+        client.async_send.assert_any_await(1, 120, 50, 100)
+        client.async_send.assert_any_await(2, 240, 80, 200)
+        self.assertEqual(first._attr_hs_color, (120, 50))
+        self.assertEqual(second._attr_brightness, 200)
+        self.assertNotEqual(first._attr_unique_id, second._attr_unique_id)
+        client.async_send.side_effect = protocol.PanelCommandError()
+        with self.assertRaises(HomeAssistantError):
+            await first.async_turn_on(brightness=10)
+        self.assertEqual(first._attr_brightness, 100)
+        with self.assertRaises(HomeAssistantError):
+            await second.async_turn_off()
+        self.assertEqual(second._attr_brightness, 200)
+
+    async def test_restore_and_serialized_partial_updates(self):
+        client = types.SimpleNamespace(async_send=AsyncMock())
+        panel = light.PanelLight(client, "test-device", 1)
+        panel.last_state = types.SimpleNamespace(
+            state="on", attributes={"hs_color": [30, 40], "brightness": 70}
+        )
+        await panel.async_added_to_hass()
+        await asyncio.gather(
+            panel.async_turn_on(hs_color=(60, 80)),
+            panel.async_turn_on(brightness=90),
+        )
+        client.async_send.assert_any_await(1, 60, 80, 70)
+        client.async_send.assert_any_await(1, 60, 80, 90)
+
+
+class ConnectionTests(unittest.IsolatedAsyncioTestCase):
+    def test_validation_closes_connection(self):
+        device = Mock()
+        device.status.return_value = {"dps": {}}
+        with patch.object(coordinator, "create_device", return_value=device):
+            coordinator.validate_connection({})
+            device.status.return_value = {"Error": "offline"}
+            with self.assertRaises(ConnectionError):
+                coordinator.validate_connection({})
+            device.status.side_effect = TimeoutError()
+            with self.assertRaises(TimeoutError):
+                coordinator.validate_connection({})
+        self.assertEqual(device.close.call_count, 3)
+
+    async def test_serialization_and_unload(self):
+        device = Mock()
+        device.set_value.return_value = None
+
+        class Hass:
+            async def async_add_executor_job(self, func, *args):
+                return await asyncio.to_thread(func, *args)
+
+        with patch.object(coordinator, "create_device", return_value=device):
+            client = coordinator.PanelCoordinator(Hass(), {})
+            await asyncio.gather(
+                client.async_send(1, 0, 0, 255),
+                client.async_send(2, 0, 0, 255),
+            )
+            await client.async_close()
+            with self.assertRaises(ConnectionError):
+                await client.async_send(3, 0, 0, 255)
+        self.assertEqual(device.set_value.call_count, 2)
+        device.close.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

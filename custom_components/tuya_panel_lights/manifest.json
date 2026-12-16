@@ -1,0 +1,11 @@
+{
+  "domain": "tuya_panel_lights",
+  "name": "Tuya Panel Lights",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/aileo/HA-tuya-smartlightpanel",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "requirements": ["tinytuya==1.22.0"],
+  "version": "0.1.0"
+}
