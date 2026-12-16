@@ -50,18 +50,21 @@ Real HA checks run on Linux, separately from the stub-based tests:
 ```text
 # Python 3.12, advertised minimum HA 2024.4.0
 python -m pip install uv
-uv pip install --system -r tests/ha/requirements-minimum.txt
-python -m pytest -v
+uv pip install --system -r tests/ha/requirements-minimum.txt --override tests/ha/overrides-minimum.txt
+python -c "import homeassistant, pytest; raise SystemExit(pytest.main(['-v']))"
 
 # In a separate Python 3.14 environment, HA 2026.12.2
 python -m pip install uv
 uv pip install --system -r tests/ha/requirements-current.txt --override tests/ha/overrides-current.txt
-python -m pytest -v
+python -c "import homeassistant, pytest; raise SystemExit(pytest.main(['-v']))"
 ```
 
 The current fixture package pins an older HA. The explicit current overrides
 exercise the newer HA and its required SQLAlchemy, rather than quietly testing
-the fixture's older pin. Review these pins and actual CI results when changing
+the fixture's older pin. The minimum override replaces a removed, unused
+development-linter dependency without changing HA 2024.4.0. Import HA before
+pytest so current HA can establish its HTTPX alias before plugins load.
+Review these pins and actual CI results when changing
 the supported HA range. Keep `hacs.json`, blueprint minimum and README consistent.
 CI also runs hassfest and HACS checks. Branding registration is not required for
 installation as a custom repository, so the HACS branding check is excluded.

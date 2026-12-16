@@ -1,0 +1,2 @@
+# The historical fixture pins a removed development build of this unused linter.
+mypy-dev==2.5.0a1
