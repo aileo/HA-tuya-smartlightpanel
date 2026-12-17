@@ -41,12 +41,10 @@ def main():
     minimum = hacs["homeassistant"]
     if not minimum or not manifest["issue_tracker"] or not manifest["codeowners"]:
         raise ValueError("Missing compatibility or support metadata")
-    blueprint = yaml.load(
-        (ROOT / "blueprints/script/tuya_panel_lights/panel_timer.yaml").read_text(),
-        Loader=BlueprintLoader,
-    )
-    if blueprint["blueprint"]["homeassistant"]["min_version"] != minimum:
-        raise ValueError("Blueprint and HACS minimum Home Assistant versions differ")
+    for path in (ROOT / "blueprints/script/tuya_panel_lights").glob("*.yaml"):
+        blueprint = yaml.load(path.read_text(), Loader=BlueprintLoader)
+        if blueprint["blueprint"]["homeassistant"]["min_version"] != minimum:
+            raise ValueError(f"{path.name} and HACS minimum Home Assistant versions differ")
     if f"## {version}" not in (ROOT / "CHANGELOG.md").read_text():
         raise ValueError("Changelog is missing the current integration version")
     print(f"Metadata valid for {version}; minimum Home Assistant {minimum}.")

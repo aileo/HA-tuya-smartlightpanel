@@ -2,8 +2,8 @@ blueprint:
   name: Tuya Panel Lights - Sequential timer
   description: >-
     Start all panels green, then change each panel from green to red in numeric
-    panel-index order, independent of entity names. At completion, send each
-    panel OFF, bright red ON, then OFF in numeric-order sweeps, followed by
+    panel-index order in the chosen direction, independent of entity names. At completion, send each
+    panel OFF, bright red ON, then OFF in selected-order sweeps, followed by
     a final sequential shutdown. Other panels stay red until their first blink.
     Visible panel fades may remain; transition duration is not controlled.
     Requires Tuya Panel Lights
@@ -20,6 +20,17 @@ blueprint:
         device:
           filter:
             - integration: tuya_panel_lights
+    direction:
+      name: Direction
+      description: Applies to the countdown, alert sweeps, and final shutdown.
+      default: ascending
+      selector:
+        select:
+          options:
+            - label: Start to end (lowest index first)
+              value: ascending
+            - label: End to start (highest index first)
+              value: descending
     default_duration:
       name: Default duration
       description: Can be overridden with duration_minutes when calling the script.
@@ -33,7 +44,7 @@ blueprint:
           mode: box
     flash_count:
       name: Red blink sweeps
-      description: Each sweep blinks every panel once in numeric order.
+      description: Each sweep blinks every panel once in the selected order.
       default: 5
       selector:
         number:
@@ -59,9 +70,26 @@ icon: mdi:timer-sand
 mode: restart
 
 fields:
+  target_device:
+    name: Panel device override
+    description: Optional override for this run.
+    selector:
+      device:
+        filter:
+          - integration: tuya_panel_lights
+  direction:
+    name: Direction override
+    description: Optional override for this run.
+    selector:
+      select:
+        options:
+          - label: Start to end (lowest index first)
+            value: ascending
+          - label: End to start (highest index first)
+            value: descending
   duration_minutes:
-    name: Duration override
-    description: Optional override of the blueprint's default duration.
+    name: Default duration override
+    description: Optional override for this run.
     selector:
       number:
         min: 1
@@ -69,24 +97,66 @@ fields:
         step: 1
         unit_of_measurement: min
         mode: box
-
+  flash_count:
+    name: Red blink sweeps override
+    description: Optional override for this run.
+    selector:
+      number:
+        min: 1
+        max: 20
+        step: 1
+        mode: box
+  flash_interval:
+    name: Alert phase duration override
+    description: Optional override for this run.
+    selector:
+      number:
+        min: 1
+        max: 10
+        step: 0.5
+        unit_of_measurement: s
+        mode: box
 variables:
-  target_device: !input target_device
-  configured_duration: !input default_duration
-  alert_count: !input flash_count
-  alert_interval: !input flash_interval
-
+  configured_target_device: !input target_device
+  configured_direction: !input direction
+  configured_default_duration: !input default_duration
+  configured_flash_count: !input flash_count
+  configured_flash_interval: !input flash_interval
 sequence:
   - variables:
-      total_duration: "{{ duration_minutes | default(configured_duration) | float(-1) }}"
-      blink_count: "{{ alert_count | float(-1) }}"
-      phase_duration: "{{ alert_interval | float(-1) }}"
-
+      invalid_direction: >-
+        {{ direction is defined and (direction not in ['ascending', 'descending']) }}
+      invalid_duration_minutes: >-
+        {{ duration_minutes is defined and (not (1 <= duration_minutes | float(-1) <= 180)) }}
+      invalid_flash_count: >-
+        {{ flash_count is defined and (not (1 <= flash_count | float(-1) <= 20) or flash_count | float(-1) != flash_count | int(-1)) }}
+      invalid_flash_interval: >-
+        {{ flash_interval is defined and (not (1 <= flash_interval | float(-1) <= 10)) }}
+  - repeat:
+      for_each: "{{ ['direction' if invalid_direction else none, 'duration_minutes' if invalid_duration_minutes else none, 'flash_count' if invalid_flash_count else none, 'flash_interval' if invalid_flash_interval else none] | reject('none') | list }}"
+      sequence:
+        - service: system_log.write
+          data:
+            message: "panel_timer: invalid {{ repeat.item }} override; using configured value."
+            level: warning
+  - variables:
+      target_device: "{{ target_device | default(configured_target_device) }}"
+      direction: "{{ configured_direction if direction is not defined or invalid_direction else direction }}"
+      total_duration: "{{ (configured_default_duration if duration_minutes is not defined or invalid_duration_minutes else duration_minutes) | float(-1) }}"
+      blink_count: "{{ (configured_flash_count if flash_count is not defined or invalid_flash_count else flash_count) | float(-1) }}"
+      phase_duration: "{{ (configured_flash_interval if flash_interval is not defined or invalid_flash_interval else flash_interval) | float(-1) }}"
   - if:
       - condition: template
         value_template: "{{ target_device is not string or not target_device }}"
     then:
       - stop: Select a Tuya Panel Lights device.
+        error: true
+
+  - if:
+      - condition: template
+        value_template: "{{ direction not in ['ascending', 'descending'] }}"
+    then:
+      - stop: Direction must be ascending or descending.
         error: true
 
   - if:
@@ -150,7 +220,8 @@ sequence:
             'number': state_attr(entity, 'panel_index')
           }] -%}
         {%- endfor -%}
-        {{ ns.panels | sort(attribute='number') | map(attribute='entity_id') | list }}
+        {{ ns.panels | sort(attribute='number', reverse=(direction == 'descending'))
+           | map(attribute='entity_id') | list }}
       panel_count: "{{ panel_entities | count }}"
       panel_duration: "{{ total_duration | float * 60 / (panel_count | int) }}"
       update_interval: "{{ [10, [1, (panel_duration | float) / 24] | max] | min }}"

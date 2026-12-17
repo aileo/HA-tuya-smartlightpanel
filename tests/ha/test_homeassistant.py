@@ -60,7 +60,7 @@ def panel_entity(hass, index):
     )
 
 
-async def setup_timer(hass, flash_count=1):
+async def setup_timer(hass, flash_count=1, direction="ascending"):
     source = (
         Path(__file__).parents[2]
         / "blueprints/script/tuya_panel_lights/panel_timer.yaml"
@@ -79,6 +79,7 @@ async def setup_timer(hass, flash_count=1):
                         "default_duration": 1,
                         "flash_count": flash_count,
                         "flash_interval": 1,
+                        "direction": direction,
                     },
                 }
             }
@@ -94,8 +95,8 @@ async def tick(hass, freezer, seconds):
     await asyncio.sleep(0)
 
 
-def watch_timer_delays(hass):
-    script = hass.data["script"].get_entity("script.panel_timer").script
+def watch_timer_delays(hass, entity_id="script.panel_timer"):
+    script = hass.data["script"].get_entity(entity_id).script
     listener = script.change_listener
     delays = asyncio.Queue()
 
@@ -184,15 +185,16 @@ async def test_options_restore_and_unload(hass, device_boundary):
 
 
 @pytest.mark.parametrize("flash_count", [1, 2])
+@pytest.mark.parametrize("direction", ["ascending", "descending"])
 async def test_blueprint_renamed_order_alert_and_shutdown(
-    hass, freezer, device_boundary, flash_count
+    hass, freezer, device_boundary, flash_count, direction
 ):
     await setup_entry(hass)
     registry = er.async_get(hass)
     registry.async_update_entity(panel_entity(hass, 1), new_entity_id="light.zebra")
     registry.async_update_entity(panel_entity(hass, 2), new_entity_id="light.accent")
     await hass.async_block_till_done()
-    await setup_timer(hass, flash_count=flash_count)
+    await setup_timer(hass, flash_count=flash_count, direction=direction)
     commands = Mock()
     commands.attach_mock(device_boundary[1], "on")
     commands.attach_mock(device_boundary[2], "off")
@@ -209,15 +211,137 @@ async def test_blueprint_renamed_order_alert_and_shutdown(
         if command[0] == "off"
     )
     expected = []
+    order = (1, 2) if direction == "ascending" else (2, 1)
     for _ in range(flash_count):
-        for panel in (1, 2):
+        for panel in order:
             expected.extend([
                 call.off(panel), call.on(panel, 0, 100, 255), call.off(panel)
             ])
-    expected.extend([call.off(1), call.off(2)])
+    expected.extend(call.off(panel) for panel in order)
     assert commands.mock_calls[alert_start:] == expected
     assert hass.states.get("light.zebra").state == STATE_OFF
     assert hass.states.get("light.accent").state == STATE_OFF
+
+
+@pytest.mark.parametrize(
+    ("name", "extra_inputs", "expected_on", "expected_off"),
+    [
+        ("panel_shutdown", {}, None, True),
+        ("panel_color_wave", {"interval": 1}, (1, 0, 100, 255), False),
+        ("panel_progress", {}, (1, 120, 100, 128), False),
+        ("panel_alternating_colors", {}, (1, 0, 100, 255), False),
+    ],
+)
+async def test_standalone_blueprint_import_and_run(
+    hass, freezer, device_boundary, name, extra_inputs, expected_on, expected_off
+):
+    await setup_entry(hass, count=1)
+    source = Path(__file__).parents[2] / "blueprints/script/tuya_panel_lights" / f"{name}.yaml"
+    target = Path(hass.config.path(f"blueprints/script/tuya_panel_lights/{name}.yaml"))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+    device_id = er.async_get(hass).async_get(panel_entity(hass, 1)).device_id
+    assert await async_setup_component(hass, "script", {
+        "script": {
+            "panel_effect": {
+                "use_blueprint": {
+                    "path": f"tuya_panel_lights/{name}.yaml",
+                    "input": {"target_device": device_id, **extra_inputs},
+                }
+            }
+        }
+    })
+    await hass.async_block_till_done()
+    assert hass.states.get("script.panel_effect") is not None
+    if name == "panel_color_wave":
+        delays = watch_timer_delays(hass, "script.panel_effect")
+        task = hass.async_create_background_task(
+            hass.services.async_call("script", "panel_effect", {}, blocking=True),
+            "test panel wave",
+        )
+        await delays.get()
+        await tick(hass, freezer, 1)
+        await task
+    else:
+        await hass.services.async_call("script", "panel_effect", {}, blocking=True)
+    if expected_on:
+        device_boundary[1].assert_awaited_once_with(*expected_on)
+    else:
+        device_boundary[1].assert_not_awaited()
+    if expected_off:
+        device_boundary[2].assert_awaited_once_with(1)
+    else:
+        device_boundary[2].assert_not_awaited()
+
+
+async def test_progress_call_overrides_device_then_uses_configured_defaults(
+    hass, device_boundary
+):
+    await setup_entry(hass, count=1)
+    other = MockConfigEntry(
+        domain=DOMAIN, title="Other panels", unique_id="other-device",
+        data={**DATA, "device_id": "other-device", "panel_count": 2},
+    )
+    other.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(other.entry_id)
+    await hass.async_block_till_done()
+    registry = er.async_get(hass)
+    first = registry.async_get(panel_entity(hass, 1)).device_id
+    other_entity = registry.async_get_entity_id("light", DOMAIN, "other-device_panel_1")
+    second = registry.async_get(other_entity).device_id
+    source = Path(__file__).parents[2] / "blueprints/script/tuya_panel_lights/panel_progress.yaml"
+    target = Path(hass.config.path("blueprints/script/tuya_panel_lights/panel_progress.yaml"))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+    assert await async_setup_component(hass, "script", {
+        "script": {"panel_effect": {"use_blueprint": {
+            "path": "tuya_panel_lights/panel_progress.yaml",
+            "input": {"target_device": first, "default_progress": 0},
+        }}}
+    })
+    await hass.async_block_till_done()
+    await hass.services.async_call("script", "panel_effect", {
+        "target_device": second, "direction": "descending", "progress_percent": 100,
+        "color": [0, 0, 255], "brightness": 60,
+    }, blocking=True)
+    assert device_boundary[1].await_args_list == [
+        call(2, 240, 100, 60), call(1, 240, 100, 60)
+    ]
+    device_boundary[1].reset_mock()
+    await hass.services.async_call("script", "panel_effect", {}, blocking=True)
+    device_boundary[1].assert_not_awaited()
+    device_boundary[2].assert_awaited_once_with(1)
+
+
+async def test_progress_invalid_override_logs_and_uses_configured_value(
+    hass, device_boundary, caplog
+):
+    await setup_entry(hass, count=1)
+    assert await async_setup_component(hass, "system_log", {})
+    source = Path(__file__).parents[2] / "blueprints/script/tuya_panel_lights/panel_progress.yaml"
+    target = Path(hass.config.path("blueprints/script/tuya_panel_lights/panel_progress.yaml"))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+    device_id = er.async_get(hass).async_get(panel_entity(hass, 1)).device_id
+    assert await async_setup_component(hass, "script", {
+        "script": {"panel_effect": {"use_blueprint": {
+            "path": "tuya_panel_lights/panel_progress.yaml",
+            "input": {"target_device": device_id, "default_progress": 100},
+        }}}
+    })
+    await hass.async_block_till_done()
+    await hass.services.async_call("script", "panel_effect", {
+        "progress_percent": -5, "color": [0, 0, 255],
+    }, blocking=True)
+    device_boundary[1].assert_awaited_once_with(1, 240, 100, 255)
+    assert "invalid progress_percent override" in caplog.text
+    device_boundary[1].reset_mock()
+    await hass.services.async_call("script", "panel_effect", {
+        "target_device": "not-a-device",
+    }, blocking=True)
+    assert "Error script sequence: No light entities found" in caplog.text
+    device_boundary[1].assert_not_awaited()
+    device_boundary[2].assert_not_awaited()
 
 
 @pytest.mark.parametrize("during_alert", [False, True])

@@ -1,0 +1,155 @@
+blueprint:
+  name: Tuya Panel Lights - Alternating colors
+  description: >-
+    Set odd and even panel indices to different colors. Global power must
+    already be on. Requires Tuya Panel Lights v1.0.0-rc1 or newer.
+  domain: script
+  homeassistant:
+    min_version: "2024.4.0"
+  input:
+    target_device:
+      name: Panel device
+      selector:
+        device:
+          filter:
+            - integration: tuya_panel_lights
+    odd_color:
+      name: Odd panel color
+      default: [255, 0, 0]
+      selector:
+        color_rgb:
+    even_color:
+      name: Even panel color
+      default: [0, 0, 255]
+      selector:
+        color_rgb:
+    brightness:
+      name: Brightness
+      default: 255
+      selector:
+        number:
+          min: 1
+          max: 255
+          step: 1
+          mode: box
+
+icon: mdi:palette
+mode: restart
+fields:
+  target_device:
+    name: Panel device override
+    description: Optional override for this run.
+    selector:
+      device:
+        filter:
+          - integration: tuya_panel_lights
+  odd_color:
+    name: Odd panel color override
+    description: Optional override for this run.
+    selector:
+      color_rgb:
+  even_color:
+    name: Even panel color override
+    description: Optional override for this run.
+    selector:
+      color_rgb:
+  brightness:
+    name: Brightness override
+    description: Optional override for this run.
+    selector:
+      number:
+        min: 1
+        max: 255
+        step: 1
+        mode: box
+variables:
+  configured_target_device: !input target_device
+  configured_odd_color: !input odd_color
+  configured_even_color: !input even_color
+  configured_brightness: !input brightness
+sequence:
+  - variables:
+      invalid_odd_color: >-
+        {{ odd_color is defined and (odd_color is not sequence or odd_color is string or odd_color | count != 3 or odd_color | select('integer') | list | count != 3 or odd_color | select('ge', 0) | select('le', 255) | list | count != 3) }}
+      invalid_even_color: >-
+        {{ even_color is defined and (even_color is not sequence or even_color is string or even_color | count != 3 or even_color | select('integer') | list | count != 3 or even_color | select('ge', 0) | select('le', 255) | list | count != 3) }}
+      invalid_brightness: >-
+        {{ brightness is defined and (not (1 <= brightness | float(-1) <= 255) or brightness | float(-1) != brightness | int(-1)) }}
+  - repeat:
+      for_each: "{{ ['odd_color' if invalid_odd_color else none, 'even_color' if invalid_even_color else none, 'brightness' if invalid_brightness else none] | reject('none') | list }}"
+      sequence:
+        - service: system_log.write
+          data:
+            message: "panel_alternating_colors: invalid {{ repeat.item }} override; using configured value."
+            level: warning
+  - variables:
+      target_device: "{{ target_device | default(configured_target_device) }}"
+      odd_color: "{{ configured_odd_color if odd_color is not defined or invalid_odd_color else odd_color }}"
+      even_color: "{{ configured_even_color if even_color is not defined or invalid_even_color else even_color }}"
+      brightness: "{{ configured_brightness if brightness is not defined or invalid_brightness else brightness }}"
+  - if:
+      - condition: template
+        value_template: "{{ target_device is not string or not target_device }}"
+    then:
+      - stop: Select a Tuya Panel Lights device.
+        error: true
+  - if:
+      - condition: template
+        value_template: >-
+          {{ odd_color is not sequence or odd_color is string or odd_color | count != 3
+             or odd_color | select('integer') | list | count != 3
+             or odd_color | select('ge', 0) | select('le', 255) | list | count != 3
+             or even_color is not sequence or even_color is string or even_color | count != 3
+             or even_color | select('integer') | list | count != 3
+             or even_color | select('ge', 0) | select('le', 255) | list | count != 3
+             or not (1 <= brightness | float(-1) <= 255)
+             or brightness | float(-1) != brightness | int(-1) }}
+    then:
+      - stop: Select valid RGB colors and a whole-number brightness between 1 and 255.
+        error: true
+  - variables:
+      device_lights: >-
+        {{ device_entities(target_device)
+           | select('in', integration_entities('tuya_panel_lights'))
+           | select('match', '^light[.]') | list }}
+  - if:
+      - condition: template
+        value_template: "{{ device_lights | count == 0 }}"
+    then:
+      - stop: No light entities found on the selected device.
+        error: true
+  - if:
+      - condition: template
+        value_template: >-
+          {%- set ns = namespace(indices=[], invalid=false) -%}
+          {%- for entity in device_lights -%}
+            {%- set index = state_attr(entity, 'panel_index') -%}
+            {%- if index is not integer or index < 1 or index > 12
+               or index in ns.indices or states(entity) == 'unavailable' -%}
+              {%- set ns.invalid = true -%}
+            {%- endif -%}
+            {%- set ns.indices = ns.indices + [index] -%}
+          {%- endfor -%}
+          {{ ns.invalid }}
+    then:
+      - stop: Panel metadata is missing, invalid, duplicated or unavailable.
+        error: true
+  - variables:
+      panels: >-
+        {%- set ns = namespace(panels=[]) -%}
+        {%- for entity in device_lights -%}
+          {%- set ns.panels = ns.panels + [{'entity_id': entity,
+             'number': state_attr(entity, 'panel_index')}] -%}
+        {%- endfor -%}
+        {{ ns.panels | sort(attribute='number') | map(attribute='entity_id') | list }}
+  - repeat:
+      for_each: "{{ panels }}"
+      sequence:
+        - service: light.turn_on
+          target:
+            entity_id: "{{ repeat.item }}"
+          data:
+            rgb_color: >-
+              {{ odd_color if state_attr(repeat.item, 'panel_index') % 2 == 1
+                 else even_color }}
+            brightness: "{{ brightness | int }}"

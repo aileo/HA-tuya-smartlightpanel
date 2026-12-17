@@ -1,0 +1,147 @@
+blueprint:
+  name: Tuya Panel Lights - Sequential shutdown
+  description: >-
+    Turn off individual panels in panel-index order. Global device power is
+    unchanged. Requires Tuya Panel Lights v1.0.0-rc1 or newer.
+  domain: script
+  homeassistant:
+    min_version: "2024.4.0"
+  input:
+    target_device:
+      name: Panel device
+      selector:
+        device:
+          filter:
+            - integration: tuya_panel_lights
+    direction:
+      name: Direction
+      default: ascending
+      selector:
+        select:
+          options:
+            - label: Start to end (lowest index first)
+              value: ascending
+            - label: End to start (highest index first)
+              value: descending
+    interval:
+      name: Delay between panels
+      default: 2
+      selector:
+        number:
+          min: 1
+          max: 10
+          step: 0.5
+          unit_of_measurement: s
+          mode: box
+
+icon: mdi:lightbulb-group-off
+mode: restart
+fields:
+  target_device:
+    name: Panel device override
+    description: Optional override for this run.
+    selector:
+      device:
+        filter:
+          - integration: tuya_panel_lights
+  direction:
+    name: Direction override
+    description: Optional override for this run.
+    selector:
+      select:
+        options:
+          - label: Start to end (lowest index first)
+            value: ascending
+          - label: End to start (highest index first)
+            value: descending
+  interval:
+    name: Delay between panels override
+    description: Optional override for this run.
+    selector:
+      number:
+        min: 1
+        max: 10
+        step: 0.5
+        unit_of_measurement: s
+        mode: box
+variables:
+  configured_target_device: !input target_device
+  configured_direction: !input direction
+  configured_interval: !input interval
+sequence:
+  - variables:
+      invalid_direction: >-
+        {{ direction is defined and (direction not in ['ascending', 'descending']) }}
+      invalid_interval: >-
+        {{ interval is defined and (not (1 <= interval | float(-1) <= 10)) }}
+  - repeat:
+      for_each: "{{ ['direction' if invalid_direction else none, 'interval' if invalid_interval else none] | reject('none') | list }}"
+      sequence:
+        - service: system_log.write
+          data:
+            message: "panel_shutdown: invalid {{ repeat.item }} override; using configured value."
+            level: warning
+  - variables:
+      target_device: "{{ target_device | default(configured_target_device) }}"
+      direction: "{{ configured_direction if direction is not defined or invalid_direction else direction }}"
+      interval: "{{ configured_interval if interval is not defined or invalid_interval else interval }}"
+  - if:
+      - condition: template
+        value_template: "{{ target_device is not string or not target_device }}"
+    then:
+      - stop: Select a Tuya Panel Lights device.
+        error: true
+  - if:
+      - condition: template
+        value_template: "{{ direction not in ['ascending', 'descending'] or not (1 <= interval | float(-1) <= 10) }}"
+    then:
+      - stop: Select a valid direction and a delay between 1 and 10 seconds.
+        error: true
+  - variables:
+      device_lights: >-
+        {{ device_entities(target_device)
+           | select('in', integration_entities('tuya_panel_lights'))
+           | select('match', '^light[.]') | list }}
+  - if:
+      - condition: template
+        value_template: "{{ device_lights | count == 0 }}"
+    then:
+      - stop: No light entities found on the selected device.
+        error: true
+  - if:
+      - condition: template
+        value_template: >-
+          {%- set ns = namespace(indices=[], invalid=false) -%}
+          {%- for entity in device_lights -%}
+            {%- set index = state_attr(entity, 'panel_index') -%}
+            {%- if index is not integer or index < 1 or index > 12
+               or index in ns.indices or states(entity) == 'unavailable' -%}
+              {%- set ns.invalid = true -%}
+            {%- endif -%}
+            {%- set ns.indices = ns.indices + [index] -%}
+          {%- endfor -%}
+          {{ ns.invalid }}
+    then:
+      - stop: Panel metadata is missing, invalid, duplicated or unavailable.
+        error: true
+  - variables:
+      panels: >-
+        {%- set ns = namespace(panels=[]) -%}
+        {%- for entity in device_lights -%}
+          {%- set ns.panels = ns.panels + [{'entity_id': entity,
+             'number': state_attr(entity, 'panel_index')}] -%}
+        {%- endfor -%}
+        {{ ns.panels | sort(attribute='number', reverse=(direction == 'descending'))
+           | map(attribute='entity_id') | list }}
+  - repeat:
+      for_each: "{{ panels }}"
+      sequence:
+        - service: light.turn_off
+          target:
+            entity_id: "{{ repeat.item }}"
+        - if:
+            - condition: template
+              value_template: "{{ repeat.index < panels | count }}"
+          then:
+            - delay:
+                seconds: "{{ interval | float }}"

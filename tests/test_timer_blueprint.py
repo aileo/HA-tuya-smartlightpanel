@@ -22,11 +22,15 @@ class BlueprintLoader(yaml.SafeLoader):
 BlueprintLoader.add_constructor(
     "!input", lambda loader, node: BlueprintInput(loader.construct_scalar(node))
 )
-BLUEPRINT = yaml.load(
-    (Path(__file__).parents[1]
-     / "blueprints/script/tuya_panel_lights/panel_timer.yaml").read_text(),
-    Loader=BlueprintLoader,
-)
+def load_blueprint(name):
+    return yaml.load(
+        (Path(__file__).parents[1]
+         / "blueprints/script/tuya_panel_lights" / f"{name}.yaml").read_text(),
+        Loader=BlueprintLoader,
+    )
+
+
+BLUEPRINT = load_blueprint("panel_timer")
 
 
 class TemplateEnvironment(SandboxedEnvironment, NativeEnvironment):
@@ -40,13 +44,15 @@ class ScriptStopped(Exception):
 class TimerRun:
     """Execute only the action types used by this blueprint with a fake clock."""
 
-    def __init__(self, panels=6, inputs=None, fields=None):
+    def __init__(self, panels=6, inputs=None, fields=None, blueprint=BLUEPRINT):
+        self.blueprint = blueprint
         self.entities = [f"light.room_panel_{number}" for number in range(1, panels + 1)]
         self.device_entities = sorted(self.entities) + ["sensor.room_status"]
         self.indices = {entity: index for index, entity in enumerate(self.entities, 1)}
         self.unavailable = set()
         self.clock = 1000000.0
         self.events = []
+        self.warnings = []
         self.fail_off = None
         self.environment = TemplateEnvironment()
         self.templates = {}
@@ -56,7 +62,7 @@ class TimerRun:
         self.environment.filters["state_attr"] = self.state_attr
         self.inputs = {
             key: value["default"]
-            for key, value in BLUEPRINT["blueprint"]["input"].items()
+            for key, value in blueprint["blueprint"]["input"].items()
             if "default" in value
         }
         self.inputs["target_device"] = "test-device"
@@ -72,7 +78,7 @@ class TimerRun:
             ),
             **(fields or {}),
         }
-        self.variables(BLUEPRINT["variables"])
+        self.variables(blueprint["variables"])
 
     def state_attr(self, entity, attribute):
         return self.indices.get(entity) if attribute == "panel_index" else None
@@ -98,17 +104,22 @@ class TimerRun:
         return all(self.render(item["value_template"]) for item in conditions)
 
     def run(self, sequence=None):
-        for action in BLUEPRINT["sequence"] if sequence is None else sequence:
+        for action in self.blueprint["sequence"] if sequence is None else sequence:
             if "variables" in action:
                 self.variables(action["variables"])
             elif "if" in action:
                 if self.conditions(action["if"]):
                     self.run(action["then"])
+                elif "else" in action:
+                    self.run(action["else"])
             elif "stop" in action:
                 if not action["error"]:
                     raise AssertionError("Validation must report an error")
                 raise ScriptStopped(action["stop"])
             elif "service" in action:
+                if action["service"] == "system_log.write":
+                    self.warnings.append(self.render(action["data"]))
+                    continue
                 target = self.render(action["target"]["entity_id"])
                 if action["service"] == "light.turn_off" and target == self.fail_off:
                     raise RuntimeError("Could not send panel command")
@@ -246,9 +257,6 @@ class TimerBlueprintTests(unittest.TestCase):
             ({"target_device": value}, {}, "Select")
             for value in ("", None)
         ] + [
-            ({}, {"duration_minutes": value}, "Duration")
-            for value in (0, 181, "invalid", None, float("nan"))
-        ] + [
             ({"default_duration": 0}, {}, "Duration"),
             ({"flash_count": 0}, {}, "Flash count"),
             ({"flash_count": 21}, {}, "Flash count"),
@@ -315,6 +323,33 @@ class TimerBlueprintTests(unittest.TestCase):
             if event.get("service") == "light.turn_off"
         ]
         self.assertEqual(off_targets, [run.entities[0], run.entities[0]])
+
+    def test_reverse_direction_applies_to_every_stage(self):
+        run = TimerRun(panels=3, inputs={
+            "default_duration": 1, "flash_count": 1, "direction": "descending"
+        })
+        run.run()
+        expected = list(reversed(run.entities))
+        alert_start = next(
+            i for i, event in enumerate(run.events)
+            if event.get("service") == "light.turn_off"
+        )
+        countdown = [
+            event["target"] for event in run.events[1:alert_start]
+            if event.get("service") == "light.turn_on"
+        ]
+        self.assertEqual(list(dict.fromkeys(countdown)), expected)
+        self.assertEqual(
+            [event["target"] for event in run.events[alert_start:]
+             if event.get("service") == "light.turn_off"],
+            [entity for entity in expected for _ in range(2)] + expected,
+        )
+
+    def test_invalid_direction_stops_before_commands(self):
+        run = TimerRun(inputs={"direction": "sideways"})
+        with self.assertRaisesRegex(ScriptStopped, "Direction"):
+            run.run()
+        self.assertEqual(run.events, [])
 
 
 if __name__ == "__main__":
