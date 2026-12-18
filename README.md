@@ -1,13 +1,28 @@
 # Tuya Panel Lights for Home Assistant
 
+## Contents
+
+- [Stable release](#100-stable)
+- [AI-generated project](#this-project-is-ai-generated)
+- [Compatibility and limitations](#compatibility-and-limitations)
+- [Installation and setup](#installation-and-setup)
+- [Ready-to-use script blueprints](#ready-to-use-script-blueprints)
+- [Protocol notes](#protocol-notes)
+- [Manual hardware testing](#manual-hardware-testing)
+- [Troubleshooting and compatibility reports](#troubleshooting-and-compatibility-reports)
+- [Development](#development)
+- [License](#license)
+
 ## 1.0.0 stable
 
-Install **v1.0.0**, restart Home Assistant, then separately import or update the
-timer blueprint if needed. Prerelease opt-in is not required. Existing device
+Install **v1.0.0**, restart Home Assistant, then separately import any desired
+blueprints. Prerelease opt-in is not required. Existing device
 and entity identities are preserved on upgrade. Back up your configuration
 before updating.
 
-This release promotes rc2 without changing its integration or timer behavior.
+The published release promotes rc2 without changing its integration or timer
+behavior. The latest blueprints are maintained alongside the integration but
+can be updated independently; the v1.0.0 tag contains an older timer.
 See the
 [tagged source and documentation](https://github.com/aileo/HA-tuya-smartlightpanel/tree/v1.0.0)
 and [release notes](https://github.com/aileo/HA-tuya-smartlightpanel/releases/tag/v1.0.0).
@@ -158,92 +173,45 @@ entry's **Reconfigure** action. Leave the replacement key blank to retain the
 stored key. A failed connection check leaves the previous configuration intact;
 a successful change reloads the same entry without replacing its entities.
 
-## Sequential timer script blueprint
+## Ready-to-use script blueprints
 
-[![Import timer blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Faileo%2FHA-tuya-smartlightpanel%2Fblob%2Fv1.0.0%2Fblueprints%2Fscript%2Ftuya_panel_lights%2Fpanel_timer.yaml)
+This repository includes example blueprints that show what the integration can
+do. Each guide includes installation, settings and usage:
 
-The [panel timer blueprint](blueprints/script/tuya_panel_lights/panel_timer.yaml)
-provides a reusable script: all panels start green, each progresses from green
-to red, and then sends each panel OFF/red ON/OFF commands in numeric-order
-sweeps, followed by a final sequential shutdown pass. Visible panel fades may
-remain; the blueprint cannot override them.
-It requires **Tuya Panel Lights v1.0.0-rc1 or newer** and Home Assistant 2024.4 or
-newer. Power on the whole device using its global control before starting.
-The script switches off individual panels, not the device's global power.
+- [Sequential timer](docs/blueprints/panel_timer.md) — a green-to-red countdown
+  with an alert and shutdown.
+- [Sequential shutdown](docs/blueprints/panel_shutdown.md) — turn panels off in
+  order.
+- [Color wave](docs/blueprints/panel_color_wave.md) — sweep a color across the
+  panels, optionally bouncing between passes.
+- [Progress display](docs/blueprints/panel_progress.md) — display a percentage
+  using full and partially lit panels.
+- [Alternating colors](docs/blueprints/panel_alternating_colors.md) — give odd
+  and even panels different colors.
 
-**Updating an existing blueprint:** use the import button above or the v1.0.0 URL
-below to replace or re-import it separately. An rc1 copy keeps its old dim/bright
-alert until updated; installing the integration alone does not change it. An
-rc2 copy already has the same timer behavior as v1.0.0. Replacing an imported
-blueprint affects all scripts based on it. Published RC tags are unchanged.
+The blueprints require **Home Assistant 2024.4 or newer** and **Tuya Panel
+Lights v1.0.0-rc1 or newer**. They are imported separately: installing or
+updating the integration does not install or update them. Their guides link to
+the latest definitions on `main`, which can change independently of integration
+releases. Re-importing a blueprint replaces its definition for all scripts
+using it; back up your configuration first. The timer in the `v1.0.0` tag is
+older and has no direction option.
 
-### Install and create a timer
+Panels are ordered by `panel_index`, not their entity names or necessarily
+their physical placement. Missing, invalid, duplicate or unavailable panel
+metadata stops the script with an error, as do invalid settings and failed
+commands; inspect the script's **Traces** for details. The device's global
+power must already be on. Individual commands do not change global power,
+confirm physical state, or prevent visible device fades. Commands are
+sequential, so service execution adds to delays. Stopping or restarting a script
+leaves the last commanded state until another command changes it; previous
+colors are not restored automatically.
 
-Blueprints are installed separately; installing or updating this integration
-does not install the example automatically.
-
-1. Select the **Import timer blueprint** button above, choose your Home Assistant
-   instance, preview and confirm the import.
-2. Alternatively, open **Settings > Automations & scenes > Blueprints > Import
-   Blueprint** and paste
-   `https://github.com/aileo/HA-tuya-smartlightpanel/blob/v1.0.0/blueprints/script/tuya_panel_lights/panel_timer.yaml`.
-3. Alternatively, copy that file into
-   `<config>/blueprints/script/tuya_panel_lights/panel_timer.yaml`, then reload
-   scripts. If it does not appear in the blueprint list, restart Home Assistant.
-4. Create a script from the blueprint. Select the **Tuya Panel Lights** device
-   (not a separate official Tuya device), configure the settings, and save it.
-5. Run the generated script from Home Assistant or call it from an automation.
-   Starting it again restarts the entire timer, including during the end alert.
-
-| Setting | Default | Range |
-| --- | --- | --- |
-| Countdown duration | 30 minutes | 1-180 minutes |
-| Red blink sweeps | 5 | 1-20 |
-| Alert phase duration | 2 seconds | 1-10 seconds |
-
-Each sweep visits every panel once in numeric order. The current panel is sent
-an OFF command, holds for the configured interval, is sent bright red (255),
-holds again, then is sent OFF before the next panel is visited. Other panels remain
-red until their first blink; later sweeps blink against an off background.
-There is no extra hold after that final off command.
-
-After all sweeps, the final shutdown pass sends an off command to every panel
-again in numeric order, with the same interval between commands. This pass is
-retained even though the panels already ended their blinks off. Timing defaults
-and ranges are unchanged. Each sweep has two holds per panel, so total alert
-duration scales with the panel count as well as the sweep count.
-
-The countdown excludes the initial green setup, end alert and shutdown.
-Commands are intentionally sequential and rate-limited, not simultaneous;
-service execution adds to the configured phase hold times.
-
-Panels are ordered by the integration's stable `panel_index` attribute:
-1, 2, ..., 10, 11, 12, rather than alphabetically. Renaming entity IDs or display
-names does not change this order. Only this integration's panels on the selected
-device are controlled. Missing/duplicate indices and unavailable panels produce
-an error instead of silently choosing a different order.
-The numerical order need not match physical placement. Invalid inputs or failed commands
-stop the script with an error; inspect its **Traces** for details.
-
-To override the countdown duration for one run, call the generated script using
-its actual entity ID, for example:
-
-```yaml
-service: script.your_panel_timer
-data:
-  duration_minutes: 10
-```
-
-Omit `duration_minutes` to use the blueprint's configured default. The script
-does not restore previous colours; restarting starts again at green,
-and completion leaves all individual panels off.
-
-For later blueprint changes, update the integration first if a new minimum
-version is required, then import the newer published blueprint URL. Re-importing
-an imported blueprint replaces its definition and affects scripts based on it.
-Updating the integration alone does not update a blueprint. Stopping a running
-timer leaves panels at their last commanded state; it does not restore colours
-or complete the end alert.
+Every blueprint setting can also be supplied as an optional script-call field
+for one run; each guide lists the field names. Invalid non-device overrides
+produce a Home Assistant warning and use the configured value instead. An
+invalid device override stops the script rather than controlling the configured
+device. If a configured fallback is invalid, the script stops.
 
 ## Protocol notes
 

@@ -1,0 +1,277 @@
+blueprint:
+  name: Tuya Panel Lights - Color wave
+  description: >-
+    Sweep a color across the panels. Bounce alternates direction on each pass.
+    Global power must already be on. Requires Tuya Panel Lights v1.0.0-rc1 or newer.
+  domain: script
+  homeassistant:
+    min_version: "2024.4.0"
+  input:
+    target_device:
+      name: Panel device
+      selector:
+        device:
+          filter:
+            - integration: tuya_panel_lights
+    direction:
+      name: Starting direction
+      default: ascending
+      selector:
+        select:
+          options:
+            - label: Start to end (lowest index first)
+              value: ascending
+            - label: End to start (highest index first)
+              value: descending
+    wave_style:
+      name: Wave style
+      default: cumulative
+      selector:
+        select:
+          options:
+            - label: Cumulative
+              value: cumulative
+            - label: One panel at a time
+              value: moving
+    bounce:
+      name: Alternate direction between passes
+      default: false
+      selector:
+        boolean:
+    color:
+      name: Color
+      default: [255, 0, 0]
+      selector:
+        color_rgb:
+    brightness:
+      name: Brightness
+      default: 255
+      selector:
+        number:
+          min: 1
+          max: 255
+          step: 1
+          mode: box
+    interval:
+      name: Time per panel
+      default: 2
+      selector:
+        number:
+          min: 1
+          max: 10
+          step: 0.5
+          unit_of_measurement: s
+          mode: box
+    passes:
+      name: One-way passes
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 20
+          step: 1
+          mode: box
+
+icon: mdi:wave
+mode: restart
+fields:
+  target_device:
+    name: Panel device override
+    description: Optional override for this run.
+    selector:
+      device:
+        filter:
+          - integration: tuya_panel_lights
+  direction:
+    name: Starting direction override
+    description: Optional override for this run.
+    selector:
+      select:
+        options:
+          - label: Start to end (lowest index first)
+            value: ascending
+          - label: End to start (highest index first)
+            value: descending
+  wave_style:
+    name: Wave style override
+    description: Optional override for this run.
+    selector:
+      select:
+        options:
+          - label: Cumulative
+            value: cumulative
+          - label: One panel at a time
+            value: moving
+  bounce:
+    name: Alternate direction between passes override
+    description: Optional override for this run.
+    selector:
+      boolean:
+  color:
+    name: Color override
+    description: Optional override for this run.
+    selector:
+      color_rgb:
+  brightness:
+    name: Brightness override
+    description: Optional override for this run.
+    selector:
+      number:
+        min: 1
+        max: 255
+        step: 1
+        mode: box
+  interval:
+    name: Time per panel override
+    description: Optional override for this run.
+    selector:
+      number:
+        min: 1
+        max: 10
+        step: 0.5
+        unit_of_measurement: s
+        mode: box
+  passes:
+    name: One-way passes override
+    description: Optional override for this run.
+    selector:
+      number:
+        min: 1
+        max: 20
+        step: 1
+        mode: box
+variables:
+  configured_target_device: !input target_device
+  configured_direction: !input direction
+  configured_wave_style: !input wave_style
+  configured_bounce: !input bounce
+  configured_color: !input color
+  configured_brightness: !input brightness
+  configured_interval: !input interval
+  configured_passes: !input passes
+sequence:
+  - variables:
+      invalid_direction: >-
+        {{ direction is defined and (direction not in ['ascending', 'descending']) }}
+      invalid_wave_style: >-
+        {{ wave_style is defined and (wave_style not in ['cumulative', 'moving']) }}
+      invalid_bounce: >-
+        {{ bounce is defined and (bounce is not boolean) }}
+      invalid_color: >-
+        {{ color is defined and (color is not sequence or color is string or color | count != 3 or color | select('integer') | list | count != 3 or color | select('ge', 0) | select('le', 255) | list | count != 3) }}
+      invalid_brightness: >-
+        {{ brightness is defined and (not (1 <= brightness | float(-1) <= 255) or brightness | float(-1) != brightness | int(-1)) }}
+      invalid_interval: >-
+        {{ interval is defined and (not (1 <= interval | float(-1) <= 10)) }}
+      invalid_passes: >-
+        {{ passes is defined and (not (1 <= passes | float(-1) <= 20) or passes | float(-1) != passes | int(-1)) }}
+  - repeat:
+      for_each: "{{ ['direction' if invalid_direction else none, 'wave_style' if invalid_wave_style else none, 'bounce' if invalid_bounce else none, 'color' if invalid_color else none, 'brightness' if invalid_brightness else none, 'interval' if invalid_interval else none, 'passes' if invalid_passes else none] | reject('none') | list }}"
+      sequence:
+        - service: system_log.write
+          data:
+            message: "panel_color_wave: invalid {{ repeat.item }} override; using configured value."
+            level: warning
+  - variables:
+      target_device: "{{ target_device | default(configured_target_device) }}"
+      direction: "{{ configured_direction if direction is not defined or invalid_direction else direction }}"
+      wave_style: "{{ configured_wave_style if wave_style is not defined or invalid_wave_style else wave_style }}"
+      bounce: "{{ configured_bounce if bounce is not defined or invalid_bounce else bounce }}"
+      color: "{{ configured_color if color is not defined or invalid_color else color }}"
+      brightness: "{{ configured_brightness if brightness is not defined or invalid_brightness else brightness }}"
+      interval: "{{ configured_interval if interval is not defined or invalid_interval else interval }}"
+      passes: "{{ configured_passes if passes is not defined or invalid_passes else passes }}"
+  - if:
+      - condition: template
+        value_template: "{{ target_device is not string or not target_device }}"
+    then:
+      - stop: Select a Tuya Panel Lights device.
+        error: true
+  - if:
+      - condition: template
+        value_template: >-
+          {{ direction not in ['ascending', 'descending']
+             or wave_style not in ['cumulative', 'moving']
+             or bounce is not boolean
+             or color is not sequence or color is string or color | count != 3
+             or color | select('integer') | list | count != 3
+             or color | select('ge', 0) | select('le', 255) | list | count != 3
+             or not (1 <= brightness | float(-1) <= 255)
+             or brightness | float(-1) != brightness | int(-1)
+             or not (1 <= interval | float(-1) <= 10)
+             or not (1 <= passes | float(-1) <= 20)
+             or passes | float(-1) != passes | int(-1) }}
+    then:
+      - stop: Invalid wave settings.
+        error: true
+  - variables:
+      device_lights: >-
+        {{ device_entities(target_device)
+           | select('in', integration_entities('tuya_panel_lights'))
+           | select('match', '^light[.]') | list }}
+  - if:
+      - condition: template
+        value_template: "{{ device_lights | count == 0 }}"
+    then:
+      - stop: No light entities found on the selected device.
+        error: true
+  - if:
+      - condition: template
+        value_template: >-
+          {%- set ns = namespace(indices=[], invalid=false) -%}
+          {%- for entity in device_lights -%}
+            {%- set index = state_attr(entity, 'panel_index') -%}
+            {%- if index is not integer or index < 1 or index > 12
+               or index in ns.indices or states(entity) == 'unavailable' -%}
+              {%- set ns.invalid = true -%}
+            {%- endif -%}
+            {%- set ns.indices = ns.indices + [index] -%}
+          {%- endfor -%}
+          {{ ns.invalid }}
+    then:
+      - stop: Panel metadata is missing, invalid, duplicated or unavailable.
+        error: true
+  - variables:
+      panels: >-
+        {%- set ns = namespace(panels=[]) -%}
+        {%- for entity in device_lights -%}
+          {%- set ns.panels = ns.panels + [{'entity_id': entity,
+             'number': state_attr(entity, 'panel_index')}] -%}
+        {%- endfor -%}
+        {{ ns.panels | sort(attribute='number', reverse=(direction == 'descending'))
+           | map(attribute='entity_id') | list }}
+  - if:
+      - condition: template
+        value_template: "{{ wave_style == 'moving' }}"
+    then:
+      - repeat:
+          for_each: "{{ panels }}"
+          sequence:
+            - service: light.turn_off
+              target:
+                entity_id: "{{ repeat.item }}"
+  - repeat:
+      count: "{{ passes | int }}"
+      sequence:
+        - variables:
+            pass_panels: >-
+              {{ panels | reverse | list if bounce and repeat.index % 2 == 0
+                 else panels }}
+        - repeat:
+            for_each: "{{ pass_panels }}"
+            sequence:
+              - service: light.turn_on
+                target:
+                  entity_id: "{{ repeat.item }}"
+                data:
+                  rgb_color: "{{ color }}"
+                  brightness: "{{ brightness | int }}"
+              - delay:
+                  seconds: "{{ interval | float }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ wave_style == 'moving' }}"
+                then:
+                  - service: light.turn_off
+                    target:
+                      entity_id: "{{ repeat.item }}"

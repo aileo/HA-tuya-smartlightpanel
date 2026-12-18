@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Add a direction selector to the timer, retaining ascending order by default
+  and applying the selected direction to countdown, alerts and shutdown.
+- Add separately installed scripts for sequential shutdown, a color wave with
+  optional alternating-direction bounce, fractional-brightness progress, and
+  alternating odd/even panel colors.
+- Allow per-call overrides for all blueprint settings. Invalid non-device
+  overrides, including duration and progress, now log a warning and use the
+  configured value; invalid device overrides stop instead.
+- These source blueprints are not part of the published v1.0.0 tag.
+
 ## 1.0.0
 
 Stable release promoting rc2 without changing integration or timer behavior.
